@@ -1224,11 +1224,24 @@ void RasterizerCache<T>::NoteFullSizeUse(const SurfaceParams& params) {
     if (downscaled_targets.empty()) {
         return;
     }
-    // Everything that is shrunk of the memory the surface is in
+    // Everything that is shrunk of the memory the surface is in, where the surface has rows as
+    // wide as what was shrunk. Read with rows of another width the same memory is another
+    // picture, one that something else has put there since: a game can draw its scene into a
+    // buffer, shrink it, and then use that buffer for other things that it shows as they are.
+    // Luigi's Mansion: Dark Moon draws the two halves of its top screen one after the other
+    // into one buffer of 256x416 and shrinks each, then puts pieces of 128 columns together in
+    // that buffer and draws its bottom screen there as 240x320. Both of those are shown at
+    // full size, which was taken for a use of the half drawn next: that one was drawn at twice
+    // the width of the other (9.5 against 4.9 ms of GPU a VBlank at 7x on an Adreno 722).
+    const bool any_width =
+        (Common::TraceMarkers::Experiments5() & Common::TraceMarkers::LegacyFullSizeUse) != 0;
     bool changed = false;
     for (DownscaledTarget& target : downscaled_targets) {
         if (target.used_at_full_size || target.rows.pixel_format != params.pixel_format ||
             target.rows.addr >= params.end || params.addr >= target.rows.end) {
+            continue;
+        }
+        if (!any_width && target.rows.stride != params.stride) {
             continue;
         }
         target.used_at_full_size = true;

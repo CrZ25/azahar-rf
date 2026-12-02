@@ -580,6 +580,10 @@ enum Experiment5 : std::uint32_t {
     /// sample a pixel, as with the setting for supersampling off
     /// (Vulkan::RendererVulkan::Supersamples). Looked at with every frame.
     NoSupersampling = 268435456,
+    /// A use at full size of memory that holds a shrunk target counts against that target
+    /// whatever the width of the rows it is read with, as before
+    /// (VideoCore::RasterizerCache::NoteFullSizeUse). Looked at with every such use.
+    LegacyFullSizeUse = 536870912,
 };
 
 /// A hold-up of the emulation asked for through `debug.azahar.stall`, as
