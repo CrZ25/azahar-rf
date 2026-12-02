@@ -1191,5 +1191,29 @@
     <string name="update_check_channel_description">Which update channel to use when checking for updates.</string>
     <string name="update_check_channel_stable">Stable</string>
     <string name="update_check_channel_prerelease">Prerelease</string>
+    <string name="update_home_description">Look for a newer release on GitHub and install it.</string>
+    <string name="update_checking">Checking for updates…</string>
+    <string name="update_title">%1$s %2$s is available</string>
+    <string name="update_title_candidate">%1$s %2$s (release candidate) is available</string>
+    <string name="update_installed">This is %1$s %2$s.</string>
+    <string name="update_candidate_label">Release candidate: a build put out for testing before it becomes a release.</string>
+    <string name="update_candidate_warning_title">Install a release candidate?</string>
+    <string name="update_candidate_warning">%1$s %2$s is a release candidate: a build put out for testing before it becomes a release. It may have faults that releases do not have.</string>
+    <string name="update_candidate_install">Install anyway</string>
+    <string name="update_no_notes">No release notes.</string>
+    <string name="update_download">Download and install</string>
+    <string name="update_later">Later</string>
+    <string name="update_retry">Try again</string>
+    <string name="update_downloading">Downloading…</string>
+    <string name="update_downloading_size">Downloading… %1$d%% (%2$s of %3$s)</string>
+    <string name="update_download_failed">The update could not be downloaded: %1$s</string>
+    <string name="update_install_failed">The update could not be installed: %1$s</string>
+    <string name="update_none">%1$s %2$s is the latest version.</string>
+    <string name="update_check_failed">Could not check for updates: %1$s</string>
+    <string name="update_error_other_file">the downloaded file is not the one the release lists</string>
+    <string name="update_error_not_an_app">the downloaded file is not an app</string>
+    <string name="update_error_other_app">the download is %1$s, not this app</string>
+    <string name="update_error_other_key">the download is not signed with this app\'s key</string>
+    <string name="update_error_not_newer">the download is not a later build than this app</string>
 
 </resources>

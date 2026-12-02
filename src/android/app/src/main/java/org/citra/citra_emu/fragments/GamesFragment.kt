@@ -37,7 +37,6 @@ import org.citra.citra_emu.adapters.GameAdapter
 import org.citra.citra_emu.databinding.FragmentGamesBinding
 import org.citra.citra_emu.features.settings.model.BooleanSetting
 import org.citra.citra_emu.features.settings.model.CitraSettings
-import org.citra.citra_emu.features.settings.model.IntSetting
 import org.citra.citra_emu.features.updatechecker.UpdateChecker
 import org.citra.citra_emu.model.Game
 import org.citra.citra_emu.utils.BuildUtil
@@ -237,55 +236,24 @@ class GamesFragment : Fragment() {
         setInsets()
     }
 
-    private fun getMajorVersion(version: String): Int? = version.split('.')[0].toIntOrNull()
-
-    private fun isPrereleaseBuild(): Boolean {
-        val version = BuildConfig.GIT_VERSION
-        return (
-            version.contains("alpha") ||
-                version.contains("beta") ||
-                version.contains("rc") ||
-                version.contains("test")
-            )
-    }
-
     override fun onResume() {
         super.onResume()
 
-        // Perform update check
+        // A newer release on GitHub, looked for once a process: one found is shown at once, and
+        // the home list's Check For Updates shows it again
         @Suppress("SimplifyBooleanWithConstants", "RedundantSuppression")
         if (!BuildConfig.DEBUG &&
             !BuildUtil.isGooglePlayBuild &&
             CitraSettings.activeSettings.get(BooleanSetting.CHECK_FOR_UPDATES) &&
             !homeViewModel.updatePromptShown
         ) {
-            Thread({
-                val checkForPrereleaseUpdates =
-                    isPrereleaseBuild() ||
-                        (CitraSettings.activeSettings.get(IntSetting.UPDATE_CHECK_CHANNEL) == 1)
-                val latestReleaseTag = UpdateChecker.getLatestRelease(checkForPrereleaseUpdates)
-
-                if (!latestReleaseTag.isNullOrEmpty() &&
-                    latestReleaseTag != BuildConfig.GIT_VERSION
-                ) {
-                    val latestMajorVersion = getMajorVersion(latestReleaseTag)
-                    val currentMajorVersion = getMajorVersion(BuildConfig.GIT_VERSION)
-                    if (latestMajorVersion != null &&
-                        currentMajorVersion != null &&
-                        currentMajorVersion <= latestMajorVersion
-                    ) {
-                        UpdateAvailableNotificationFragment.newInstance(
-                            latestReleaseTag,
-                            checkForPrereleaseUpdates
-                        )
-                            .show(
-                                requireActivity().supportFragmentManager,
-                                UpdateAvailableNotificationFragment.TAG
-                            )
-                    }
-                }
-            }).start()
             homeViewModel.updatePromptShown = true
+            val context = requireContext().applicationContext
+            lifecycleScope.launch {
+                if (UpdateChecker.checkAtStart(context) != null) {
+                    UpdateDialogFragment.showIfNotShown(requireActivity().supportFragmentManager)
+                }
+            }
         }
     }
 

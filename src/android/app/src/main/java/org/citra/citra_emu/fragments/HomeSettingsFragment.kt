@@ -19,12 +19,19 @@ import androidx.core.widget.doOnTextChanged
 import androidx.documentfile.provider.DocumentFile
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.activityViewModels
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.findNavController
 import androidx.navigation.fragment.findNavController
 import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.GridLayoutManager
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.transition.MaterialSharedAxis
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
 import org.citra.citra_emu.CitraApplication
 import org.citra.citra_emu.HomeNavigationDirections
 import org.citra.citra_emu.R
@@ -35,9 +42,11 @@ import org.citra.citra_emu.features.settings.SettingKeys
 import org.citra.citra_emu.features.settings.model.CitraSettings
 import org.citra.citra_emu.features.settings.ui.SettingsActivity
 import org.citra.citra_emu.features.settings.utils.SettingsFile
+import org.citra.citra_emu.features.updatechecker.UpdateChecker
 import org.citra.citra_emu.model.Game
 import org.citra.citra_emu.model.HomeSetting
 import org.citra.citra_emu.ui.main.MainActivity
+import org.citra.citra_emu.utils.BuildUtil
 import org.citra.citra_emu.utils.GpuDriverHelper
 import org.citra.citra_emu.utils.Log
 import org.citra.citra_emu.utils.PermissionsHandler
@@ -57,6 +66,9 @@ class HomeSettingsFragment : Fragment() {
         get() =
             PreferenceManager.getDefaultSharedPreferences(CitraApplication.appContext)
 
+    /** What Check For Updates shows under its name: this version, a check, or a release found. */
+    private val updateDetails = MutableStateFlow("")
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         reenterTransition = MaterialSharedAxis(MaterialSharedAxis.X, false)
@@ -74,7 +86,7 @@ class HomeSettingsFragment : Fragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         mainActivity = requireActivity() as MainActivity
 
-        val optionsList = listOf(
+        val optionsList = listOfNotNull(
             HomeSetting(
                 R.string.grid_menu_core_settings,
                 R.string.settings_description,
@@ -191,6 +203,17 @@ class HomeSettingsFragment : Fragment() {
                 R.drawable.ic_palette,
                 { SettingsActivity.launch(requireContext(), CitraSettings.SECTION_THEME, "") }
             ),
+            if (BuildUtil.isGooglePlayBuild) {
+                null
+            } else {
+                HomeSetting(
+                    R.string.check_for_updates,
+                    R.string.update_home_description,
+                    R.drawable.ic_system_update,
+                    { checkForUpdates() },
+                    details = updateDetails
+                )
+            },
             HomeSetting(
                 R.string.about,
                 R.string.about_description,
@@ -215,7 +238,62 @@ class HomeSettingsFragment : Fragment() {
             )
         }
 
+        if (!BuildUtil.isGooglePlayBuild) {
+            viewLifecycleOwner.lifecycleScope.launch {
+                viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    combine(UpdateChecker.available, UpdateChecker.checking) { release, checking ->
+                        val appName = getString(R.string.app_name)
+                        when {
+                            checking -> getString(R.string.update_checking)
+                            release == null ->
+                                getString(
+                                    R.string.update_installed,
+                                    appName,
+                                    UpdateChecker.installedVersion
+                                )
+                            release.candidate ->
+                                getString(R.string.update_title_candidate, appName, release.name)
+                            else -> getString(R.string.update_title, appName, release.name)
+                        }
+                    }.collect { updateDetails.value = it }
+                }
+            }
+        }
+
         setInsets()
+    }
+
+    /** Looks for a newer release, and shows the one found or says there is none. */
+    private fun checkForUpdates() {
+        if (UpdateChecker.checking.value) {
+            return
+        }
+        val context = requireContext().applicationContext
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                if (UpdateChecker.check(context) != null) {
+                    UpdateDialogFragment.showIfNotShown(requireActivity().supportFragmentManager)
+                } else {
+                    Toast.makeText(
+                        context,
+                        getString(
+                            R.string.update_none,
+                            getString(R.string.app_name),
+                            UpdateChecker.installedVersion
+                        ),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Toast.makeText(
+                    context,
+                    getString(R.string.update_check_failed, e.message ?: e.javaClass.simpleName),
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
     }
 
     override fun onStart() {

@@ -4,5 +4,7 @@
     <!-- These permissions aren't allowed by Google. We asked, and they declined. -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:node="remove" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" tools:node="remove" />
+    <!-- Google Play updates its apps itself: the in-app updater is left out of this build. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:node="remove" />
 
 </manifest>

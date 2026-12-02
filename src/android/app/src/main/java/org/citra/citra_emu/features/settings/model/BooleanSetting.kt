@@ -180,8 +180,8 @@ enum class BooleanSetting(
         false
     ),
 
-    // Off: the releases it looks for are those of Azahar, which installs as another app
-    CHECK_FOR_UPDATES(SettingKeys.check_for_update_on_start(), CitraSettings.SECTION_MISC, false);
+    // On: the releases it looks for are this fork's own (features/updatechecker)
+    CHECK_FOR_UPDATES(SettingKeys.check_for_update_on_start(), CitraSettings.SECTION_MISC, true);
 
     override fun valueFromString(string: String): Boolean? = when (string.trim().lowercase()) {
         "1", "true" -> true
