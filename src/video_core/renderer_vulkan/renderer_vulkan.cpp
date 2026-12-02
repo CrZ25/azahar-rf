@@ -23,6 +23,7 @@
 #include "video_core/renderer_vulkan/vk_shader_util.h"
 
 #include "video_core/host_shaders/vulkan_present_anaglyph_frag.h"
+#include "video_core/host_shaders/vulkan_present_area_frag.h"
 #include "video_core/host_shaders/vulkan_present_cubic_frag.h"
 #include "video_core/host_shaders/vulkan_present_frag.h"
 #include "video_core/host_shaders/vulkan_present_interlaced_frag.h"
@@ -511,11 +512,16 @@ void RendererVulkan::PrepareDraw(Frame* frame, const Layout::FramebufferLayout& 
         Settings::values.filter_mode.GetValue() ||
         (Settings::values.screen_upscaling.GetValue() != Settings::ScreenUpscaling::Filter &&
          current_pipeline == 0);
-    const auto sampler = present_samplers[!linear];
     const auto present_set = present_heap.Commit();
     for (u32 index = 0; index < screen_infos.size(); index++) {
+        // (A screen that is averaged for being shown smaller is read through the filter whatever
+        // the setting: its samples lie between two pixels of the image to take both, see
+        // vulkan_present_area.frag)
+        const auto& place = index < 2 ? layout.top_screen : layout.bottom_screen;
+        const bool filtered = linear || Supersamples(index, static_cast<float>(place.GetWidth()),
+                                                     static_cast<float>(place.GetHeight()));
         update_queue.AddImageSampler(present_set, 0, index, screen_infos[index].image_view,
-                                     sampler);
+                                     present_samplers[!filtered]);
     }
 
     renderpass_cache.EndRendering();
@@ -734,6 +740,8 @@ void RendererVulkan::CompileShaders() {
                                               vk::ShaderStageFlagBits::eFragment, device, preamble);
     present_shaders[CUBIC_PIPELINE] = Compile(HostShaders::VULKAN_PRESENT_CUBIC_FRAG,
                                               vk::ShaderStageFlagBits::eFragment, device, preamble);
+    present_shaders[AREA_PIPELINE] = Compile(HostShaders::VULKAN_PRESENT_AREA_FRAG,
+                                             vk::ShaderStageFlagBits::eFragment, device, preamble);
 
     cursor_vertex_shader =
         Compile(HostShaders::VULKAN_CURSOR_VERT, vk::ShaderStageFlagBits::eVertex, device);
@@ -1279,6 +1287,9 @@ u32 RendererVulkan::ChoosePresentPipeline(u32 screen_id, float width, float heig
         Common::MakeVec(image_width, image_height, 1.0f / image_width, 1.0f / image_height);
     draw_info.edge_sharpness =
         static_cast<float>(Settings::values.screen_upscaling_sharpness.GetValue()) / 100.0f;
+    if (Supersamples(screen_id, width, height)) {
+        return AREA_PIPELINE;
+    }
     const auto upscaling = Common::Diagnostics::ComparesWithoutUpscaling()
                                ? Settings::ScreenUpscaling::Filter
                                : Settings::values.screen_upscaling.GetValue();
@@ -1306,6 +1317,31 @@ u32 RendererVulkan::ChoosePresentPipeline(u32 screen_id, float width, float heig
     default:
         return current_pipeline;
     }
+}
+
+bool RendererVulkan::Supersamples(u32 screen_id, float width, float height) const {
+    // (A post-processing shader or a 3D mode draws the screens its own way)
+    if (current_pipeline != 0 || !Settings::values.screen_supersampling.GetValue() ||
+        Common::Diagnostics::ComparesWithoutUpscaling() ||
+        (Common::TraceMarkers::Experiments5() & Common::TraceMarkers::NoSupersampling) != 0) {
+        return false;
+    }
+    const ScreenInfo& screen_info = screen_infos[screen_id];
+    if (screen_info.upright || screen_info.image_width == 0 || screen_info.image_height == 0) {
+        return false;
+    }
+    // The screen's pixels in its image (the screens lie on their side in memory: left and right
+    // are along the image's height) against the frame's pixels it is drawn on, the longer sides
+    // and the shorter ones: which way round the screen is shown does not matter then
+    const auto& texcoords = screen_info.texcoords;
+    const float across = std::abs(texcoords.bottom - texcoords.top) *
+                         static_cast<float>(screen_info.image_width);
+    const float along = std::abs(texcoords.right - texcoords.left) *
+                        static_cast<float>(screen_info.image_height);
+    const float shown_long = std::max(width, height) * output_scale;
+    const float shown_short = std::min(width, height) * output_scale;
+    return std::max(across, along) > shown_long * 1.02f ||
+           std::min(across, along) > shown_short * 1.02f;
 }
 
 void RendererVulkan::DrawSingleScreen(u32 screen_id, float x, float y, float w, float h,
@@ -1604,6 +1640,11 @@ void RendererVulkan::DrawScreens(Frame* frame, const Layout::FramebufferLayout& 
         RunShaderPresets(*frame, layout);
     }
 
+    // (Before PrepareDraw, which asks whether a screen is shown smaller than its image)
+    output_scale = std::sqrt(static_cast<float>(frame->width) * static_cast<float>(frame->height) /
+                             std::max(static_cast<float>(layout.width) *
+                                          static_cast<float>(layout.height),
+                                      1.0f));
     auto uncovered = UncoveredParts(*frame, layout);
     const bool clear = !uncovered.has_value();
     PrepareDraw(frame, layout, clear,
@@ -1612,10 +1653,6 @@ void RendererVulkan::DrawScreens(Frame* frame, const Layout::FramebufferLayout& 
     const auto& top_screen = layout.top_screen;
     const auto& bottom_screen = layout.bottom_screen;
     draw_info.modelview = MakeOrthographicMatrix(layout.width, layout.height, frame_rotation);
-    output_scale = std::sqrt(static_cast<float>(frame->width) * static_cast<float>(frame->height) /
-                             std::max(static_cast<float>(layout.width) *
-                                          static_cast<float>(layout.height),
-                                      1.0f));
 
     // Apply the initial default opacity value; Needed to avoid flickering
     ApplySecondLayerOpacity(1.0f);

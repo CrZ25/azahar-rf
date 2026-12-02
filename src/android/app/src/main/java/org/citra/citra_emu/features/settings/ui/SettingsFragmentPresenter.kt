@@ -1279,6 +1279,18 @@ class SettingsFragmentPresenter(
                 )
             )
             add(
+                SwitchSetting(
+                    editingSettings,
+                    BooleanSetting.SCREEN_SUPERSAMPLING,
+                    R.string.screen_supersampling,
+                    R.string.screen_supersampling_description,
+                    BooleanSetting.SCREEN_SUPERSAMPLING.key,
+                    BooleanSetting.SCREEN_SUPERSAMPLING.defaultValue,
+                    isEnabled =
+                        editingSettings.get(IntSetting.GRAPHICS_API) == GraphicsAPI.VULKAN.int
+                )
+            )
+            add(
                 SliderSetting(
                     editingSettings,
                     IntSetting.OUTPUT_RESOLUTION,

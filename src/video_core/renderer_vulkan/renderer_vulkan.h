@@ -91,18 +91,21 @@ static_assert(sizeof(PresentUniformData) == 124,
               "PresentUniformData does not structure in shader!");
 
 class RendererVulkan : public VideoCore::RendererBase {
-    static constexpr std::size_t PRESENT_PIPELINES = 9;
+    static constexpr std::size_t PRESENT_PIPELINES = 10;
     /// Of those, the ones that enlarge a screen with Snapdragon Game Super Resolution
     static constexpr u32 SGSR_PIPELINE = 3;
     static constexpr u32 SGSR_EDGE_PIPELINE = 4;
     /// and the lighter ones
     static constexpr u32 LIGHT_PIPELINE = 5;
     static constexpr u32 CUBIC_PIPELINE = 6;
+    /// The one for a screen shown smaller than its image: every pixel of the display the average
+    /// of the image's pixels it covers (Settings::screen_supersampling)
+    static constexpr u32 AREA_PIPELINE = 7;
     /// The post-processing shader of the user's choice, and the one for anaglyph 3D (from the
     /// "shaders" folder of the user directory, see VideoCore::GetPostProcessingShaderList). Without
     /// one, or where it does not compile, their pipelines are null.
-    static constexpr u32 CUSTOM_PIPELINE = 7;
-    static constexpr u32 CUSTOM_ANAGLYPH_PIPELINE = 8;
+    static constexpr u32 CUSTOM_PIPELINE = 8;
+    static constexpr u32 CUSTOM_ANAGLYPH_PIPELINE = 9;
 
 public:
     explicit RendererVulkan(Core::System& system, Pica::PicaCore& pica, Frontend::EmuWindow& window,
@@ -179,6 +182,9 @@ private:
     /// The pipeline a screen is drawn with that is shown `width` pixels along its 240 and `height`
     /// along its length, with what that one wants to know
     u32 ChoosePresentPipeline(u32 screen_id, float width, float height);
+    /// Whether a screen drawn `width` by `height` pixels of the layout (either way round) is shown
+    /// smaller than the part of its image that is the screen, and is to be averaged for it
+    bool Supersamples(u32 screen_id, float width, float height) const;
     void DrawSingleScreen(u32 screen_id, float x, float y, float w, float h,
                           Layout::DisplayOrientation orientation);
     void DrawSingleScreenStereo(u32 screen_id_l, u32 screen_id_r, float x, float y, float w,

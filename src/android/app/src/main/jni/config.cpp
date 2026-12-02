@@ -242,6 +242,7 @@ void Config::ReadValues() {
     ReadSetting("Renderer", Settings::values.screen_upscaling);
     ReadSetting("Renderer", Settings::values.screen_upscaling_sharpness);
     ReadSetting("Renderer", Settings::values.screen_upscaling_bottom);
+    ReadSetting("Renderer", Settings::values.screen_supersampling);
     ReadSetting("Renderer", Settings::values.output_resolution);
     ReadSetting("Renderer", Settings::values.use_integer_scaling);
 

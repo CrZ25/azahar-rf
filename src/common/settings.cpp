@@ -118,6 +118,7 @@ void LogSettings() {
     log_setting("Renderer_ScreenUpscaling", values.screen_upscaling.GetValue());
     log_setting("Renderer_ScreenUpscalingSharpness", values.screen_upscaling_sharpness.GetValue());
     log_setting("Renderer_ScreenUpscalingBottom", values.screen_upscaling_bottom.GetValue());
+    log_setting("Renderer_ScreenSupersampling", values.screen_supersampling.GetValue());
     log_setting("Renderer_OutputResolution", values.output_resolution.GetValue());
     log_setting("Renderer_TextureFilter", GetTextureFilterName(values.texture_filter.GetValue()));
     log_setting("Renderer_TextureSampling",
@@ -265,6 +266,7 @@ void RestoreGlobalState(bool is_powered_on) {
     values.screen_upscaling.SetGlobal(true);
     values.screen_upscaling_sharpness.SetGlobal(true);
     values.screen_upscaling_bottom.SetGlobal(true);
+    values.screen_supersampling.SetGlobal(true);
     values.output_resolution.SetGlobal(true);
     values.pp_shader_name.SetGlobal(true);
     values.anaglyph_shader_name.SetGlobal(true);

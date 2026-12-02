@@ -576,6 +576,10 @@ enum Experiment5 : std::uint32_t {
     /// can hold (VideoCore::RasterizerCache::AccelerateDisplayTransfer). Looked at with every
     /// transfer.
     LegacyTransferSampling = 134217728,
+    /// Vulkan, comparing aid: a screen shown smaller than its image is drawn with one filtered
+    /// sample a pixel, as with the setting for supersampling off
+    /// (Vulkan::RendererVulkan::Supersamples). Looked at with every frame.
+    NoSupersampling = 268435456,
 };
 
 /// A hold-up of the emulation asked for through `debug.azahar.stall`, as

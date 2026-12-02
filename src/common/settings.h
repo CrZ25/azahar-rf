@@ -700,6 +700,10 @@ struct Values {
                                                             Keys::screen_upscaling_sharpness};
     /// Whether the bottom screen is upscaled as well
     SwitchableSetting<bool> screen_upscaling_bottom{false, Keys::screen_upscaling_bottom};
+    /// Whether a screen shown smaller than the image it was rendered into (a resolution above the
+    /// display's) gets, for each pixel of the display, the average of the image's pixels it
+    /// covers, in place of one filtered sample
+    SwitchableSetting<bool> screen_supersampling{true, Keys::screen_supersampling};
     /// Percent of the display's lines and columns that are drawn, the display makes up the rest
     SwitchableSetting<u32, true> output_resolution{100, 30, 100, Keys::output_resolution};
     SwitchableSetting<std::string> pp_shader_name{"None (builtin)", Keys::pp_shader_name};

@@ -1177,7 +1177,8 @@ class EmulationFragment :
                     upscaling,
                     sliderSharpness.value.toInt(),
                     checkBottom.isChecked,
-                    sliderOutput.value.toInt()
+                    sliderOutput.value.toInt(),
+                    checkSupersampling.isChecked
                 )
             }
 
@@ -1205,6 +1206,8 @@ class EmulationFragment :
             sliderSharpness.setNearest(activeSettings.get(IntSetting.SCREEN_UPSCALING_SHARPNESS))
             sliderOutput.setNearest(activeSettings.get(IntSetting.OUTPUT_RESOLUTION))
             checkBottom.isChecked = activeSettings.get(BooleanSetting.SCREEN_UPSCALING_BOTTOM)
+            checkSupersampling.isChecked =
+                activeSettings.get(BooleanSetting.SCREEN_SUPERSAMPLING)
             update()
 
             upscalers.setOnCheckedChangeListener { group, checkedId ->
@@ -1214,6 +1217,7 @@ class EmulationFragment :
             sliderSharpness.addOnChangeListener { _, _, _ -> applyChoice() }
             sliderOutput.addOnChangeListener { _, _, _ -> applyChoice() }
             checkBottom.setOnCheckedChangeListener { _, _ -> applyChoice() }
+            checkSupersampling.setOnCheckedChangeListener { _, _ -> applyChoice() }
         }
 
         binding.drawerLayout.close()

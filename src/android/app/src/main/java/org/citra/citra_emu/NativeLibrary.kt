@@ -265,7 +265,8 @@ object NativeLibrary {
         upscaling: Int,
         sharpness: Int,
         bottomScreen: Boolean,
-        outputResolution: Int
+        outputResolution: Int,
+        supersampling: Boolean
     )
 
     /**

@@ -110,6 +110,7 @@ foreach(KEY IN ITEMS
     "screen_upscaling"
     "screen_upscaling_sharpness"
     "screen_upscaling_bottom"
+    "screen_supersampling"
     "output_resolution"
     "pp_shader_name"
     "anaglyph_shader_name"

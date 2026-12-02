@@ -145,6 +145,11 @@ enum class BooleanSetting(
         CitraSettings.SECTION_RENDERER,
         false
     ),
+    SCREEN_SUPERSAMPLING(
+        SettingKeys.screen_supersampling(),
+        CitraSettings.SECTION_RENDERER,
+        true
+    ),
     SWAP_LEFT_STICK_DPAD(
         SettingKeys.swap_left_stick_dpad(),
         CitraSettings.SECTION_CONTROLS,

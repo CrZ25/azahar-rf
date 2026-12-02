@@ -304,6 +304,8 @@
     <string name="screen_upscaling_sharpness_description">How much the upscaler sharpens the picture. Below 100% it makes it softer.</string>
     <string name="screen_upscaling_bottom">Upscale the Bottom Screen</string>
     <string name="screen_upscaling_bottom_description">Has the bottom screen upscaled as well, and not only the top screen.</string>
+    <string name="screen_supersampling">Supersampling</string>
+    <string name="screen_supersampling_description">With an internal resolution above the display\'s, every pixel of the display is the average of all the rendered pixels it covers, which smooths edges and fine detail. Off, the picture is only filtered down to the display. Vulkan only.</string>
     <string name="output_resolution">Output Resolution</string>
     <string name="output_resolution_description">The share of the display\'s resolution that is drawn, the display scales it up. Lower is faster on weak graphics chips. Without an upscaler the screens are drawn no larger than the game\'s own pixels anyway, and the display scales them up. Vulkan only.</string>
     <string name="output_resolution_value">Output Resolution: %1$d%%</string>
