@@ -71,30 +71,71 @@ struct MemoryRange {
     bool operator==(const MemoryRange&) const = default;
 };
 
+/// Lines of bytes with gaps between them, as a texture copy writes them: `line` bytes
+/// written, `gap` bytes left alone, and so on from `origin` (an image of 240 columns copied
+/// into rows of 256). None if `line` is zero.
+struct LinePattern {
+    PAddr origin{};
+    u32 line{};
+    u32 gap{};
+
+    /// Whether the lines of the two are the same bytes wherever both have lines
+    bool SameLines(const LinePattern& other) const {
+        if (line == 0 || line != other.line || gap != other.gap) {
+            return false;
+        }
+        const PAddr apart = origin > other.origin ? origin - other.origin : other.origin - origin;
+        return apart % (line + gap) == 0;
+    }
+    bool operator==(const LinePattern&) const = default;
+};
+
 /// Pieces of guest memory, kept sorted and merged per layout
 class MemoryRanges {
 public:
     bool Empty() const {
-        return ranges.empty();
+        return ranges.empty() && gaps.empty();
     }
     std::size_t Size() const {
-        return ranges.size();
+        return ranges.size() + gaps.size();
     }
     /// Whether any of them shares memory with the range and can be read as it
     bool Intersects(const MemoryRange& range) const;
+    /// The same for what a copy writes into the range in lines: of a piece of which only the
+    /// gaps between such lines are left (RemoveLines), a copy with the same lines touches
+    /// nothing
+    bool IntersectsLines(const MemoryRange& range, const LinePattern& lines) const;
     /// The range from the first to the last byte it has in common with those that can be
     /// read as it; empty if there is none
     MemoryRange Hull(const MemoryRange& range) const;
     void Add(MemoryRange range);
     /// Takes the memory of the range out, whatever it is laid out as
     void Remove(const MemoryRange& range);
+    /// Takes the lines out of the memory of the range, which is what a copy with gaps
+    /// replaces: what the pieces hold of the range is left for the gaps alone. The lines are
+    /// not kept one by one (an image has hundreds): such a piece still counts whole for
+    /// everything but a copy with the same lines, which is the one thing that writes none of
+    /// what is left of it. Where that would make too many pieces everything stays as it is.
+    void RemoveLines(const MemoryRange& range, const LinePattern& lines);
     void Clear() {
         ranges.clear();
+        gaps.clear();
     }
     bool operator==(const MemoryRanges&) const = default;
 
 private:
+    /// A piece of which the gaps between the lines are all that is left
+    struct Gaps {
+        MemoryRange range;
+        LinePattern lines;
+        bool operator==(const Gaps&) const = default;
+    };
+    static constexpr std::size_t MAX_GAPS = 16;
+    void SortGaps();
+
     boost::container::small_vector<MemoryRange, 16> ranges;
+    /// Sorted, and merged per layout and lines, so that the same pieces are the same value
+    boost::container::small_vector<Gaps, 4> gaps;
 };
 
 /**
@@ -246,6 +287,10 @@ private:
         std::array<PAddr, 2> buffer_start{};
         std::array<u32, 2> row_bytes{};
         std::array<u32, 2> buffer_layout{};
+        /// For a texture copy that leaves gaps: the lines it writes of the first place. It
+        /// replaces those and nothing between them, so what it is laid over stays read for
+        /// the gaps; an earlier copy into the same lines wrote nothing that is left.
+        LinePattern lines{};
         Kind kind{};
         /// Nothing of what the first place it writes held is left afterwards
         bool replaces{};

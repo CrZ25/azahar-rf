@@ -4,7 +4,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <limits>
+#include <tuple>
 #include "common/alignment.h"
 #include "common/assert.h"
 #include "common/logging/log.h"
@@ -86,19 +88,64 @@ u32 TextureBitsPerPixel(Pica::TexturingRegs::TextureFormat format) {
     }
 }
 
+/// Takes the memory of the range out of pieces, each of which has its range where the
+/// projection says
+template <typename Pieces, typename Projection>
+void CutOut(Pieces& pieces, const MemoryRange& range, Projection range_of) {
+    for (auto it = pieces.begin(); it != pieces.end();) {
+        if (!std::invoke(range_of, *it).Overlaps(range)) {
+            ++it;
+            continue;
+        }
+        const auto old = *it;
+        const MemoryRange& was = std::invoke(range_of, old);
+        if (was.start < range.start && was.end > range.end) {
+            // Cut out of the middle
+            std::invoke(range_of, *it).end = range.start;
+            auto rest = old;
+            std::invoke(range_of, rest).start = range.end;
+            it = pieces.insert(it + 1, rest);
+            ++it;
+        } else if (was.start < range.start) {
+            std::invoke(range_of, *it).end = range.start;
+            ++it;
+        } else if (was.end > range.end) {
+            std::invoke(range_of, *it).start = range.end;
+            ++it;
+        } else {
+            it = pieces.erase(it);
+        }
+    }
+}
+
 } // Anonymous namespace
 
 bool MemoryRanges::Intersects(const MemoryRange& range) const {
-    return std::ranges::any_of(ranges, [&range](const MemoryRange& other) {
-        return other.Overlaps(range) && other.SameImage(range);
-    });
+    return std::ranges::any_of(ranges,
+                               [&range](const MemoryRange& other) {
+                                   return other.Overlaps(range) && other.SameImage(range);
+                               }) ||
+           std::ranges::any_of(gaps, [&range](const Gaps& piece) {
+               return piece.range.Overlaps(range) && piece.range.SameImage(range);
+           });
+}
+
+bool MemoryRanges::IntersectsLines(const MemoryRange& range, const LinePattern& lines) const {
+    return std::ranges::any_of(ranges,
+                               [&range](const MemoryRange& other) {
+                                   return other.Overlaps(range) && other.SameImage(range);
+                               }) ||
+           std::ranges::any_of(gaps, [&range, &lines](const Gaps& piece) {
+               return piece.range.Overlaps(range) && piece.range.SameImage(range) &&
+                      !piece.lines.SameLines(lines);
+           });
 }
 
 MemoryRange MemoryRanges::Hull(const MemoryRange& range) const {
     MemoryRange hull{};
-    for (const MemoryRange& other : ranges) {
+    const auto take = [&hull, &range](const MemoryRange& other) {
         if (!other.Overlaps(range) || !other.SameImage(range)) {
-            continue;
+            return;
         }
         const PAddr start = std::max(other.start, range.start);
         const PAddr end = std::min(other.end, range.end);
@@ -108,6 +155,12 @@ MemoryRange MemoryRanges::Hull(const MemoryRange& range) const {
             hull.start = std::min(hull.start, start);
             hull.end = std::max(hull.end, end);
         }
+    };
+    for (const MemoryRange& other : ranges) {
+        take(other);
+    }
+    for (const Gaps& piece : gaps) {
+        take(piece.range);
     }
     return hull;
 }
@@ -140,27 +193,53 @@ void MemoryRanges::Remove(const MemoryRange& range) {
     if (range.Empty()) {
         return;
     }
-    for (auto it = ranges.begin(); it != ranges.end();) {
-        if (!it->Overlaps(range)) {
-            ++it;
-            continue;
-        }
-        const MemoryRange old = *it;
-        if (old.start < range.start && old.end > range.end) {
-            // Cut out of the middle
-            it->end = range.start;
-            it = ranges.insert(it + 1, MemoryRange{range.end, old.end, old.layout});
-            ++it;
-        } else if (old.start < range.start) {
-            it->end = range.start;
-            ++it;
-        } else if (old.end > range.end) {
-            it->start = range.end;
-            ++it;
-        } else {
-            it = ranges.erase(it);
+    CutOut(ranges, range, std::identity{});
+    if (!gaps.empty()) {
+        CutOut(gaps, range, &Gaps::range);
+        SortGaps();
+    }
+}
+
+void MemoryRanges::SortGaps() {
+    std::ranges::sort(gaps, [](const Gaps& a, const Gaps& b) {
+        return std::tie(a.range.start, a.range.end, a.range.layout, a.lines.origin, a.lines.line,
+                        a.lines.gap) < std::tie(b.range.start, b.range.end, b.range.layout,
+                                                b.lines.origin, b.lines.line, b.lines.gap);
+    });
+}
+
+void MemoryRanges::RemoveLines(const MemoryRange& range, const LinePattern& lines) {
+    if (range.Empty() || lines.line == 0) {
+        return;
+    }
+    boost::container::small_vector<Gaps, 4> left;
+    for (const MemoryRange& other : ranges) {
+        if (other.Overlaps(range)) {
+            left.push_back(Gaps{
+                {std::max(other.start, range.start), std::min(other.end, range.end), other.layout},
+                lines});
         }
     }
+    if (left.empty() || gaps.size() + left.size() > MAX_GAPS) {
+        return;
+    }
+    CutOut(ranges, range, std::identity{});
+    for (Gaps piece : left) {
+        // With what is there of its layout and its lines that it overlaps or touches it
+        // becomes one, as ranges do
+        for (auto it = gaps.begin(); it != gaps.end();) {
+            if (it->range.layout == piece.range.layout && it->lines == piece.lines &&
+                it->range.start <= piece.range.end && piece.range.start <= it->range.end) {
+                piece.range.start = std::min(piece.range.start, it->range.start);
+                piece.range.end = std::max(piece.range.end, it->range.end);
+                it = gaps.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        gaps.push_back(piece);
+    }
+    SortGaps();
 }
 
 FrameLiveness::FrameLiveness(GPU& gpu_) : gpu{gpu_} {
@@ -1008,6 +1087,11 @@ bool FrameLiveness::ShouldAllowTransfer(const Pica::DisplayTransferConfig& confi
                                              config.texture_copy.output_gap * 16)};
         step.kind = Kind::Copy;
         step.replaces = config.texture_copy.output_gap == 0;
+        // (Whole lines only: of a last line that is cut short the rest is not written)
+        if (const u32 line = config.texture_copy.output_width * 16;
+            !step.replaces && line != 0 && size % line == 0) {
+            step.lines = {output, line, config.texture_copy.output_gap * 16};
+        }
     } else {
         u32 width = config.output_width;
         u32 height = config.output_height;
@@ -1307,6 +1391,14 @@ bool FrameLiveness::GoBack(bool images, std::vector<bool>& found) const {
     // read before the first, as the frames after these look like these.
     const std::size_t total = previous.size() + current.size();
     found.assign(total, false);
+    // A copy that leaves gaps replaces its lines. A game copies the image of each eye into
+    // one texture in turn, 240 columns into rows of 256, to draw it back from there: taken to
+    // replace nothing, the copy of the eye that is not shown stayed read by the pass over the
+    // other eye's image in the frame after, through the copy that had long replaced it, and
+    // with it the whole scene of that eye stayed needed (Castlevania: Lords of Shadow - Mirror
+    // of Fate: 65 of its 200 draws a frame).
+    const bool lines_replace = (Common::TraceMarkers::Experiments5() &
+                                Common::TraceMarkers::LegacyGappedCopies) == 0;
     MemoryRanges live;
     for (int round = 0; round < MAX_ROUNDS; round++) {
         const MemoryRanges at_end = live;
@@ -1329,13 +1421,18 @@ bool FrameLiveness::GoBack(bool images, std::vector<bool>& found) const {
                 AddReadsFor(step, first, last, live);
                 continue;
             }
+            const bool in_lines = lines_replace && step.lines.line != 0;
             found[index] = (images ? step.is_image : step.shown) ||
-                           live.Intersects(step.writes[0]) || live.Intersects(step.writes[1]);
+                           (in_lines ? live.IntersectsLines(step.writes[0], step.lines)
+                                     : live.Intersects(step.writes[0])) ||
+                           live.Intersects(step.writes[1]);
             if (!found[index]) {
                 continue;
             }
             if (step.replaces) {
                 live.Remove(step.writes[0]);
+            } else if (in_lines) {
+                live.RemoveLines(step.writes[0], step.lines);
             }
             for (const MemoryRange& read : step.reads) {
                 live.Add(read);

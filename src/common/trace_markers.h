@@ -584,6 +584,11 @@ enum Experiment5 : std::uint32_t {
     /// whatever the width of the rows it is read with, as before
     /// (VideoCore::RasterizerCache::NoteFullSizeUse). Looked at with every such use.
     LegacyFullSizeUse = 536870912,
+    /// A texture copy that leaves gaps between the lines it writes replaces nothing of what was
+    /// there for the look at which work is seen, not even what an earlier copy wrote into the
+    /// very same lines, as before (VideoCore::FrameLiveness::GoBack). Looked at with every
+    /// frame; what was left out since is drawn again within the frame.
+    LegacyGappedCopies = 1073741824,
 };
 
 /// A hold-up of the emulation asked for through `debug.azahar.stall`, as
