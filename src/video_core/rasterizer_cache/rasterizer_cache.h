@@ -296,7 +296,41 @@ bool RasterizerCache<T>::AccelerateTextureCopy(const Pica::DisplayTransferConfig
     dst_params.res_scale = src_info.res_scale;
     dst_params.UpdateParams();
 
-    auto [dst_surface_id, dst_rect] = GetSurfaceSubRect(dst_params, ScaleMatch::Upscale, false);
+    // A game copies its finished picture of 240x400 into a texture of 256x512 and draws it
+    // back from there, pixel for pixel. A destination made for the rows that are copied is a
+    // surface of 256x400, the texture is then another one, and a texture that is no surface
+    // already is made at the console's size: the picture reached it scaled down and was drawn
+    // back enlarged, so that a scene rendered at seven times the console's size was shown at
+    // the console's (Castlevania: Lords of Shadow - Mirror of Fate). So the destination is made
+    // with the most rows its buffer was sampled with of late, at the scale of what is copied,
+    // and the texture is that surface.
+    SurfaceId tall_id{};
+    if (dst_params.is_tiled && dst_params.levels == 1) {
+        SurfaceParams whole = dst_params;
+        whole.width = whole.stride;
+        whole.UpdateParams();
+        NoteBufferShape(copy_shapes, whole, true);
+        if (const u32 rows = TallerShape(copy_shapes, whole);
+            rows != 0 && rows % 8 == 0 && whole.width % 8 == 0) {
+            whole.height = rows;
+            whole.UpdateParams();
+            const bool known = static_cast<bool>(
+                FindMatch<MatchFlags::Exact>(whole, ScaleMatch::Upscale));
+            tall_id = GetSurface(whole, ScaleMatch::Upscale, false);
+            if (tall_id && !slot_surfaces[tall_id].CanSubRect(dst_params)) {
+                tall_id = {};
+            } else if (tall_id && !known) {
+                LOG_INFO(HW_GPU,
+                         "A texture copy's destination at {:08X} is made with the {} rows of {} "
+                         "it is sampled with ({} rows copied), at {}x",
+                         whole.addr, rows, whole.width, dst_params.height, whole.res_scale);
+            }
+        }
+    }
+
+    auto [dst_surface_id, dst_rect] =
+        tall_id ? std::make_pair(tall_id, slot_surfaces[tall_id].GetScaledSubRect(dst_params))
+                : GetSurfaceSubRect(dst_params, ScaleMatch::Upscale, false);
     if (!dst_surface_id) {
         return false;
     }
@@ -806,9 +840,10 @@ SurfaceId RasterizerCache<T>::GetTextureSurface(const Pica::Texture::TextureInfo
     if (info.physical_address != regs.framebuffer.framebuffer.GetColorBufferPhysicalAddress()) {
         NoteFullSizeUse(params);
     }
-    // (A buffer that is drawn to and sampled with more rows is one surface, see
-    // GetFramebufferSurfaces)
-    NoteBufferShape(params, false);
+    // (A buffer that is drawn to, or copied into, and sampled with more rows is one surface, see
+    // GetFramebufferSurfaces and AccelerateTextureCopy)
+    NoteBufferShape(buffer_shapes, params, false);
+    NoteBufferShape(copy_shapes, params, false);
 
     const u32 min_width = info.width >> max_level;
     const u32 min_height = info.height >> max_level;
@@ -1055,13 +1090,13 @@ FramebufferHelper<T> RasterizerCache<T>::GetFramebufferSurfaces(bool using_color
     // neither does where the two differ.
     if (!shadow_rendering) {
         if (using_color_fb) {
-            NoteBufferShape(color_params, true);
+            NoteBufferShape(buffer_shapes, color_params, true);
         }
         if (using_depth_fb) {
-            NoteBufferShape(depth_params, true);
+            NoteBufferShape(buffer_shapes, depth_params, true);
         }
-        const u32 tall_color = using_color_fb ? TallerShape(color_params) : 0;
-        const u32 tall_depth = using_depth_fb ? TallerShape(depth_params) : 0;
+        const u32 tall_color = using_color_fb ? TallerShape(buffer_shapes, color_params) : 0;
+        const u32 tall_depth = using_depth_fb ? TallerShape(buffer_shapes, depth_params) : 0;
         if ((tall_color != 0 || tall_depth != 0) &&
             (!using_color_fb || !using_depth_fb || tall_color == tall_depth)) {
             const auto make_tall = [this](const SurfaceParams& params, u32 rows) {
@@ -1412,24 +1447,25 @@ void RasterizerCache<T>::FollowHalfScaleDepth(SurfaceParams& color_params,
 }
 
 template <class T>
-void RasterizerCache<T>::NoteBufferShape(const SurfaceParams& params, bool is_target) {
-    if ((!is_target && buffer_shapes.empty()) || params.levels != 1 ||
-        params.width != params.stride || !params.is_tiled) {
+void RasterizerCache<T>::NoteBufferShape(std::vector<BufferShape>& shapes,
+                                         const SurfaceParams& params, bool is_maker) {
+    if ((!is_maker && shapes.empty()) || params.levels != 1 || params.width != params.stride ||
+        !params.is_tiled) {
         return;
     }
-    const auto shape = std::ranges::find_if(buffer_shapes, [&](const BufferShape& entry) {
+    const auto shape = std::ranges::find_if(shapes, [&](const BufferShape& entry) {
         return entry.addr == params.addr && entry.width == params.width &&
                entry.pixel_format == params.pixel_format;
     });
-    if (shape == buffer_shapes.end()) {
-        if (!is_target) {
+    if (shape == shapes.end()) {
+        if (!is_maker) {
             return;
         }
         static constexpr std::size_t MAX_BUFFER_SHAPES = 16;
-        if (buffer_shapes.size() == MAX_BUFFER_SHAPES) {
-            buffer_shapes.erase(buffer_shapes.begin());
+        if (shapes.size() == MAX_BUFFER_SHAPES) {
+            shapes.erase(shapes.begin());
         }
-        buffer_shapes.push_back(BufferShape{
+        shapes.push_back(BufferShape{
             .addr = params.addr,
             .width = params.width,
             .pixel_format = params.pixel_format,
@@ -1450,15 +1486,16 @@ void RasterizerCache<T>::NoteBufferShape(const SurfaceParams& params, bool is_ta
 }
 
 template <class T>
-u32 RasterizerCache<T>::TallerShape(const SurfaceParams& params) const {
-    if (buffer_shapes.empty() || params.width != params.stride) {
+u32 RasterizerCache<T>::TallerShape(const std::vector<BufferShape>& shapes,
+                                    const SurfaceParams& params) const {
+    if (shapes.empty() || params.width != params.stride) {
         return 0;
     }
-    const auto shape = std::ranges::find_if(buffer_shapes, [&](const BufferShape& entry) {
+    const auto shape = std::ranges::find_if(shapes, [&](const BufferShape& entry) {
         return entry.addr == params.addr && entry.width == params.width &&
                entry.pixel_format == params.pixel_format;
     });
-    if (shape == buffer_shapes.end() || shape->tall_height <= params.height ||
+    if (shape == shapes.end() || shape->tall_height <= params.height ||
         late_frame - shape->tall_seen > BUFFER_MEMORY_VBLANKS) {
         return 0;
     }

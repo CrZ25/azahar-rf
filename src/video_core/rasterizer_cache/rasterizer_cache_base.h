@@ -444,12 +444,18 @@ private:
         u64 tall_seen;
     };
     std::vector<BufferShape> buffer_shapes;
-    /// Remembers the shape a buffer is used with: a target's makes it known, a texture's
-    /// counts only for a buffer that is known
-    void NoteBufferShape(const SurfaceParams& params, bool is_target);
+    /// The same for a buffer that texture copies go into: a game copies its picture into a
+    /// texture with more rows than the picture has and draws it back from there. Kept apart
+    /// from the buffers that are drawn to, so that what is copied somewhere changes nothing
+    /// about the surface a target there is drawn into.
+    std::vector<BufferShape> copy_shapes;
+    /// Remembers the shape a buffer is used with: its maker's (a target, or a texture copy's
+    /// destination) makes it known, a texture's counts only for a buffer that is known
+    void NoteBufferShape(std::vector<BufferShape>& shapes, const SurfaceParams& params,
+                         bool is_maker);
     /// The rows of the taller shape the buffer of these parameters was used with of late, 0 if
     /// it was not
-    u32 TallerShape(const SurfaceParams& params) const;
+    u32 TallerShape(const std::vector<BufferShape>& shapes, const SurfaceParams& params) const;
 
     /// A colour target drawn at half the scale because the depth it was tested against is
     struct HalfScaleFollower {
