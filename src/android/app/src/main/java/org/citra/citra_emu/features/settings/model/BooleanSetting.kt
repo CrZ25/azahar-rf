@@ -148,7 +148,7 @@ enum class BooleanSetting(
     SCREEN_SUPERSAMPLING(
         SettingKeys.screen_supersampling(),
         CitraSettings.SECTION_RENDERER,
-        true
+        false
     ),
     SWAP_LEFT_STICK_DPAD(
         SettingKeys.swap_left_stick_dpad(),

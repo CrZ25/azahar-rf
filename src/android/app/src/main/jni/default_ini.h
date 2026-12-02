@@ -292,7 +292,7 @@ static const char* android_config_default_file_content = (BOOST_HANA_STRING(R"(
 # Whether a screen shown smaller than it was rendered (a resolution above the display's) gets,
 # for each pixel of the display, the average of the rendered pixels it covers (supersampling),
 # in place of one filtered sample (Vulkan only)
-# 0: No, 1 (default): Yes
+# 0 (default): No, 1: Yes
 )") DECLARE_KEY(screen_supersampling) BOOST_HANA_STRING(R"(
 
 # The share of the display's resolution that is drawn, in percent. The display scales it up.
