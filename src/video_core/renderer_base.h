@@ -72,6 +72,11 @@ public:
     /// one asked for, or a lower one while the GPU cannot keep up with it, see GovernResolution
     Common::ResolutionScale GetResolutionScaleFactor();
 
+    /// The scale the bottom screen is rendered at: one of its own where that is asked for,
+    /// else the top screen's (GetResolutionScaleFactor). What it applies to is found by the
+    /// rasterizer cache (VideoCore::RasterizerCache, TargetUse).
+    Common::ResolutionScale GetBottomResolutionScaleFactor();
+
     /// Returns the MSAA sample count
     u8 GetSampleCount() const;
 

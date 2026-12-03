@@ -53,6 +53,7 @@ RasterizerCache<T>::RasterizerCache(Memory::MemorySystem& memory_,
       dump_textures{Settings::values.dump_textures.GetValue()},
       use_custom_textures{Settings::values.custom_textures.GetValue()} {
     using TextureConfig = Pica::TexturingRegs::TextureConfig;
+    bottom_scale_factor = renderer.GetBottomResolutionScaleFactor();
 
     // Create null handles for all cached resources
     void(slot_surfaces.insert(runtime, SurfaceParams{
@@ -117,6 +118,10 @@ void RasterizerCache<T>::TickFrame() {
     // still being loaded is looked at again
     surface_set_epoch++;
     late_frame++;
+    use_frame++;
+    if (use_frame % 300 == 0) {
+        ReportTargetUses();
+    }
     ServeLateReadbacks();
     custom_tex_manager.TickFrame();
     RunGarbageCollector();
@@ -139,14 +144,17 @@ void RasterizerCache<T>::TickFrame() {
     }
 
     const Common::ResolutionScale scale_factor = renderer.GetResolutionScaleFactor();
+    const Common::ResolutionScale bottom_factor = renderer.GetBottomResolutionScaleFactor();
     const u32 samples = renderer.GetSampleCount();
-    const bool resolution_scale_changed = resolution_scale_factor != scale_factor;
+    const bool resolution_scale_changed =
+        resolution_scale_factor != scale_factor || bottom_scale_factor != bottom_factor;
     const bool sample_count_changed = sample_count != samples;
     const bool use_custom_texture_changed =
         Settings::values.custom_textures.GetValue() != use_custom_textures;
 
     if (resolution_scale_changed || use_custom_texture_changed || sample_count_changed) {
         resolution_scale_factor = scale_factor;
+        bottom_scale_factor = bottom_factor;
         sample_count = renderer.GetSampleCount();
         use_custom_textures = Settings::values.custom_textures.GetValue();
         if (use_custom_textures) {
@@ -154,6 +162,147 @@ void RasterizerCache<T>::TickFrame() {
         }
         UnregisterAll();
     }
+}
+
+template <class T>
+bool RasterizerCache<T>::ScreensDiffer() const {
+    return bottom_scale_factor != resolution_scale_factor;
+}
+
+template <class T>
+typename RasterizerCache<T>::TargetUse& RasterizerCache<T>::NoteTargetUse(
+    const Common::Rectangle<s32>& viewport, const Common::Rectangle<u32>& viewport_clamped) {
+    const auto& config = regs.framebuffer.framebuffer;
+    const PAddr addr = config.GetColorBufferPhysicalAddress();
+    const u32 width = config.GetWidth();
+    const u32 height = config.GetHeight();
+    const u32 format = static_cast<u32>(config.color_format.Value());
+    const auto is_it = [&](const TargetUse& use) {
+        return use.color_addr == addr && use.width == width && use.height == height &&
+               use.color_format == format && use.viewport.left == viewport.left &&
+               use.viewport.top == viewport.top && use.viewport.right == viewport.right &&
+               use.viewport.bottom == viewport.bottom;
+    };
+    // (Draws come in runs into one target through one viewport: the use of the draw before)
+    if (last_target_use >= target_uses.size() || !is_it(target_uses[last_target_use])) {
+        auto found = std::ranges::find_if(target_uses, is_it);
+        if (found == target_uses.end()) {
+            if (target_uses.size() < MOST_TARGET_USES) {
+                target_uses.emplace_back();
+                found = std::prev(target_uses.end());
+            } else {
+                found = std::ranges::min_element(target_uses, {}, &TargetUse::used);
+            }
+            SurfaceParams rows;
+            rows.addr = addr;
+            rows.width = width;
+            rows.height = height;
+            rows.is_tiled = true;
+            rows.pixel_format = PixelFormatFromColorFormat(config.color_format);
+            rows.UpdateParams();
+            *found = TargetUse{
+                .color_addr = addr,
+                .width = width,
+                .height = height,
+                .color_format = format,
+                .viewport = viewport,
+                .rows = rows.GetSubRectInterval(viewport_clamped),
+            };
+        }
+        last_target_use = static_cast<std::size_t>(found - target_uses.begin());
+    }
+    TargetUse& use = target_uses[last_target_use];
+    use.used = use_frame;
+    use.pending = true;
+    use.draws++;
+    return use;
+}
+
+template <class T>
+Common::ResolutionScale RasterizerCache<T>::ScaleOf(const TargetUse& use) const {
+    if (!ScreensDiffer()) {
+        return resolution_scale_factor;
+    }
+    const auto marked = [&](u32 screen) {
+        return use.marked[screen] != 0 && use_frame - use.marked[screen] <= TARGET_USE_MARK_FRAMES;
+    };
+    return marked(1) && !marked(0) ? bottom_scale_factor : resolution_scale_factor;
+}
+
+template <class T>
+int RasterizerCache<T>::ScreenOfBuffer(PAddr addr) const {
+    if (screen_buffers == nullptr) {
+        return -1;
+    }
+    for (int screen = 0; screen < 2; screen++) {
+        const Pica::FramebufferConfig& buffers = screen_buffers[screen];
+        const u32 bytes = buffers.stride * buffers.height;
+        // (A copy can put columns or rows into the middle of one)
+        const auto within = [&](PAddr start) {
+            return start != 0 && addr >= start && addr < start + bytes;
+        };
+        if (within(buffers.address_left1) || within(buffers.address_left2) ||
+            (screen == 0 && (within(buffers.address_right1) || within(buffers.address_right2)))) {
+            return screen;
+        }
+    }
+    return -1;
+}
+
+template <class T>
+void RasterizerCache<T>::NoteCopiedOut(const SurfaceInterval& source, int screen) {
+    if (screen < 0) {
+        return;
+    }
+    if (screen == 1) {
+        bottom_copies++;
+    }
+    for (TargetUse& use : target_uses) {
+        if (!use.pending) {
+            continue;
+        }
+        // (Nearly all of it: what the viewport takes up is counted in whole tiles of eight rows)
+        const u64 rows = boost::icl::length(use.rows);
+        const u64 inside = boost::icl::length(use.rows & source);
+        if (rows != 0 && inside * 10 >= rows * 9) {
+            // (Its next draw asks for a target at the scale that goes with this)
+            use.marked[screen] = use_frame;
+            use.pending = false;
+        }
+    }
+}
+
+template <class T>
+void RasterizerCache<T>::ReportTargetUses() {
+    std::erase_if(target_uses, [this](const TargetUse& use) {
+        return use_frame - use.used > TARGET_USE_KEPT_FRAMES;
+    });
+    last_target_use = target_uses.size();
+#ifdef CITRA_ENABLE_TRACE_MARKERS
+    std::string text;
+    for (TargetUse& use : target_uses) {
+        const auto ago = [&](u32 screen) {
+            return use.marked[screen] == 0 ? std::string{"never"}
+                                           : fmt::format("{}", use_frame - use.marked[screen]);
+        };
+        text += fmt::format("; {:08X} {}x{} viewport {},{}-{},{}: {} draws, at {}x, copied to the "
+                            "top screen {} and to the bottom screen {} frames ago",
+                            use.color_addr, use.width, use.height, use.viewport.left,
+                            use.viewport.bottom, use.viewport.right, use.viewport.top, use.draws,
+                            ScaleOf(use), ago(0), ago(1));
+        use.draws = 0;
+    }
+    LOG_INFO(HW_GPU,
+             "Target uses in 300 VBlanks (top screen at {}x, bottom screen at {}x; {} pictures "
+             "copied to the bottom screen's buffers, {:.2f} M host pixels brought from an image "
+             "of one scale into one of another, {} times another format's bits were not taken "
+             "across scales){}",
+             resolution_scale_factor, bottom_scale_factor, bottom_copies,
+             static_cast<double>(pixels_between_scales) / 1e6, reinterprets_between_scales, text);
+#endif
+    pixels_between_scales = 0;
+    bottom_copies = 0;
+    reinterprets_between_scales = 0;
 }
 
 template <class T>
@@ -328,9 +477,14 @@ bool RasterizerCache<T>::AccelerateTextureCopy(const Pica::DisplayTransferConfig
         }
     }
 
+    // (A copy into a screen's display buffer, as a display transfer into one: see there)
+    const int screen = ScreenOfBuffer(config.GetPhysicalOutputAddress());
+    NoteCopiedOut(SurfaceInterval{src_params.addr, src_params.end}, screen);
+    const ScaleMatch dst_match =
+        screen == 1 && ScreensDiffer() ? ScaleMatch::Exact : ScaleMatch::Upscale;
     auto [dst_surface_id, dst_rect] =
         tall_id ? std::make_pair(tall_id, slot_surfaces[tall_id].GetScaledSubRect(dst_params))
-                : GetSurfaceSubRect(dst_params, ScaleMatch::Upscale, false);
+                : GetSurfaceSubRect(dst_params, dst_match, false);
     if (!dst_surface_id) {
         return false;
     }
@@ -474,8 +628,16 @@ bool RasterizerCache<T>::AccelerateDisplayTransfer(const Pica::DisplayTransferCo
     dst_params.res_scale = slot_surfaces[src_surface_id].res_scale;
     dst_params.sample_count = slot_surfaces[src_surface_id].sample_count;
 
-    const auto [dst_surface_id, dst_rect] =
-        GetSurfaceSubRect(dst_params, ScaleMatch::Upscale, false);
+    // What goes into a screen's display buffer is that screen's picture: the uses of a target
+    // it was drawn through are marked (TargetUse). Where the bottom screen has a scale of its
+    // own its display buffer holds the picture at the scale it comes at, and not in an image of
+    // the top screen's scale that was made for it before.
+    const int screen = ScreenOfBuffer(config.GetPhysicalOutputAddress());
+    NoteCopiedOut(src_params.GetInterval(), screen);
+    const ScaleMatch dst_match =
+        screen == 1 && ScreensDiffer() ? ScaleMatch::Exact : ScaleMatch::Upscale;
+
+    const auto [dst_surface_id, dst_rect] = GetSurfaceSubRect(dst_params, dst_match, false);
     if (!dst_surface_id) {
         return false;
     }
@@ -669,10 +831,18 @@ void RasterizerCache<T>::CopySurface(Surface& src_surface, Surface& dst_surface,
     const u32 src_sample_count = src_surface.sample_count;
     const u32 dst_sample_count = dst_surface.sample_count;
     // A surface takes on the scale of what it is filled from, except a shadow map that is
-    // kept small on purpose: that one is filled by shrinking
-    if (((src_scale > dst_scale) || (src_sample_count > dst_sample_count)) &&
-        !IsNativeScaleShadowMap(dst_surface)) {
+    // kept small on purpose: that one is filled by shrinking. So is a render target where the
+    // screens have scales of their own: it has the scale of the screen it is drawn for, and
+    // what the other screen left in its memory comes to it at that scale.
+    const bool keeps_scale = IsNativeScaleShadowMap(dst_surface) ||
+                             (ScreensDiffer() && src_sample_count <= dst_sample_count &&
+                              True(dst_surface.flags & SurfaceFlagBits::RenderTarget));
+    if (((src_scale > dst_scale) || (src_sample_count > dst_sample_count)) && !keeps_scale) {
         dst_surface.ScaleUp(src_scale, src_sample_count);
+    }
+    if (src_scale != dst_surface.res_scale) {
+        const auto moved = dst_surface.GetScaledSubRect(subrect_params);
+        pixels_between_scales += u64{moved.GetWidth()} * moved.GetHeight();
     }
 
     const auto src_rect = src_surface.GetScaledSubRect(subrect_params);
@@ -998,6 +1168,17 @@ FramebufferHelper<T> RasterizerCache<T>::GetFramebufferSurfaces(bool using_color
     // The target of the draw before, asked for again with the cache as it was: what was
     // found then is what would be found now
     const bool shadow_rendering = regs.framebuffer.IsShadowRendering();
+    // The scale of the screen this use of the buffer is for (TargetUse). Uses are followed
+    // where the screens have scales of their own, and in builds that log what is found.
+    Common::ResolutionScale target_scale = resolution_scale_factor;
+#ifdef CITRA_ENABLE_TRACE_MARKERS
+    const bool follows_uses = true;
+#else
+    const bool follows_uses = ScreensDiffer();
+#endif
+    if (follows_uses && using_color_fb && !shadow_rendering) {
+        target_scale = ScaleOf(NoteTargetUse(viewport_rect, viewport_clamped));
+    }
     const LastTarget asked = {
         .valid = true,
         .color_addr = config.GetColorBufferPhysicalAddress(),
@@ -1010,7 +1191,7 @@ FramebufferHelper<T> RasterizerCache<T>::GetFramebufferSurfaces(bool using_color
         .using_color = using_color_fb,
         .using_depth = using_depth_fb,
         .shadow_rendering = shadow_rendering,
-        .res_scale = resolution_scale_factor,
+        .res_scale = target_scale,
         .sample_count = sample_count,
         .validity_epoch = SurfaceBase::validity_epoch,
     };
@@ -1043,7 +1224,7 @@ FramebufferHelper<T> RasterizerCache<T>::GetFramebufferSurfaces(bool using_color
 
     SurfaceParams color_params;
     color_params.is_tiled = true;
-    color_params.res_scale = resolution_scale_factor;
+    color_params.res_scale = target_scale;
     color_params.sample_count = sample_count;
     color_params.width = config.GetWidth();
     color_params.height = config.GetHeight();
@@ -1640,6 +1821,7 @@ SurfaceId RasterizerCache<T>::FindMatch(const SurfaceParams& params, ScaleMatch 
     auto match_scale = Common::ResolutionScale::FromSteps(0);
     u8 match_sample_count = 0;
     SurfaceInterval match_interval{};
+    const bool valid_first = match_scale_type == ScaleMatch::Ignore && ScreensDiffer();
 
     ForEachSurfaceInRegion(params.addr, params.size, [&](SurfaceId surface_id, Surface& surface) {
         // A surface with half the scale along an axis only stands in for a request that asks
@@ -1687,6 +1869,16 @@ SurfaceId RasterizerCache<T>::FindMatch(const SurfaceParams& params, ScaleMatch 
                 match_sample_count = surface.sample_count;
                 match_interval = surface_interval;
             };
+
+            // Where the screens have scales of their own a buffer can have an image at each,
+            // of which one holds what was drawn last: that one is the match for whoever takes
+            // any scale. The larger one would first have to be brought what the other holds.
+            if (valid_first && match_id && is_valid != match_valid) {
+                if (is_valid) {
+                    UpdateMatch();
+                }
+                return;
+            }
 
             if (surface.res_scale > match_scale) {
                 UpdateMatch();
@@ -2336,8 +2528,17 @@ bool RasterizerCache<T>::ValidateByReinterpretation(Surface& surface, SurfacePar
         if (res_scale > surface.res_scale && IsNativeScaleShadowMap(surface)) {
             return false;
         }
-        if ((res_scale > surface.res_scale) || (sample_count > surface.sample_count)) {
+        // (A render target keeps the scale of its screen where the screens differ: CopySurface)
+        const bool keeps_scale = ScreensDiffer() && sample_count <= surface.sample_count &&
+                                 True(surface.flags & SurfaceFlagBits::RenderTarget);
+        if (((res_scale > surface.res_scale) || (sample_count > surface.sample_count)) &&
+            !keeps_scale) {
             surface.ScaleUp(res_scale, sample_count);
+        }
+        if (keeps_scale && res_scale != surface.res_scale) {
+            // (Texel for texel only: between two scales the bits of one pixel have no place)
+            reinterprets_between_scales++;
+            return false;
         }
         if (src_surface.half_scale_x != surface.half_scale_x ||
             src_surface.half_scale_y != surface.half_scale_y) {

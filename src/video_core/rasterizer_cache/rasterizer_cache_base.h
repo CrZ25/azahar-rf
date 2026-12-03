@@ -29,6 +29,7 @@ namespace Pica {
 struct RegsInternal;
 struct DisplayTransferConfig;
 struct MemoryFillConfig;
+struct FramebufferConfig;
 } // namespace Pica
 
 namespace Pica::Texture {
@@ -87,6 +88,13 @@ public:
 
     /// Notify the cache that a new frame has been queued
     void TickFrame();
+
+    /// Where the display's buffers of the two screens are told: the two entries of the emulated
+    /// GPU's framebuffer configuration, top screen first. What is copied into one of those is
+    /// that screen's picture (see TargetUse).
+    void SetScreenBuffers(const Pica::FramebufferConfig* buffers) noexcept {
+        screen_buffers = buffers;
+    }
 
     /// Perform hardware accelerated texture copy according to the provided configuration
     bool AccelerateTextureCopy(const Pica::DisplayTransferConfig& config);
@@ -408,6 +416,65 @@ private:
     Common::ResolutionScale resolution_scale_factor;
     u8 sample_count;
     FramebufferParams fb_params;
+
+    /// The bottom screen's own resolution scale (RendererBase::GetBottomResolutionScaleFactor):
+    /// the same as resolution_scale_factor unless one is asked for.
+    Common::ResolutionScale bottom_scale_factor;
+    const Pica::FramebufferConfig* screen_buffers{};
+    /// A use of a render target: a colour buffer drawn to through one viewport. Games draw
+    /// both screens into one buffer in turn and copy each out to its display buffer, so a
+    /// scale of its own for the bottom screen cannot go by the buffer: it goes by the use,
+    /// and which screen a use is for is learnt from where its picture ends up. A display
+    /// transfer or texture copy into a screen's display buffer marks every use that was drawn
+    /// to since its picture was last copied out and whose rows lie in what the copy reads.
+    /// Only a use marked for the bottom screen and not for the top is rendered at the bottom
+    /// screen's scale; one that is marked for both, or not marked (a shadow map, what a
+    /// texture is rendered into), keeps the top screen's.
+    struct TargetUse {
+        PAddr color_addr{};
+        u32 width{};
+        u32 height{};
+        u32 color_format{};
+        Common::Rectangle<s32> viewport{};
+        /// The memory of the colour buffer its viewport takes up
+        SurfaceInterval rows{};
+        /// Drawn to since its picture was last copied out
+        bool pending{};
+        /// When (use_frame) it was last drawn to, and last marked for each screen (0: never)
+        u64 used{};
+        std::array<u64, 2> marked{};
+        /// For the log: draws since the last report
+        u32 draws{};
+    };
+    /// A mark holds for so many frames after the last copy that set it, a use is forgotten so
+    /// many frames after its last draw
+    static constexpr u64 TARGET_USE_MARK_FRAMES = 30;
+    static constexpr u64 TARGET_USE_KEPT_FRAMES = 600;
+    static constexpr std::size_t MOST_TARGET_USES = 24;
+    std::vector<TargetUse> target_uses;
+    std::size_t last_target_use{};
+    u64 use_frame{1};
+    /// For the log: host pixels brought from an image of one scale into an image of another,
+    /// and pictures copied into the bottom screen's display buffer, since the last report
+    u64 pixels_between_scales{};
+    u32 bottom_copies{};
+    /// and render targets that could not take another format's bits from an image of the other
+    /// screen's scale (ValidateByReinterpretation)
+    u32 reinterprets_between_scales{};
+    /// Whether the two screens have different scales, so that anything here is to be done
+    bool ScreensDiffer() const;
+    /// The use of the target the registers name now, entered if it is new; counted as drawn to
+    TargetUse& NoteTargetUse(const Common::Rectangle<s32>& viewport,
+                             const Common::Rectangle<u32>& viewport_clamped);
+    /// The scale a use is rendered at
+    Common::ResolutionScale ScaleOf(const TargetUse& use) const;
+    /// Which screen's display buffer begins at `addr`: 0 the top screen's, 1 the bottom
+    /// screen's, -1 none
+    int ScreenOfBuffer(PAddr addr) const;
+    /// A picture was copied out of `source` into a display buffer of `screen`
+    void NoteCopiedOut(const SurfaceInterval& source, int screen);
+    /// A line for the log of the uses seen and what they are rendered at
+    void ReportTargetUses();
 
     /// What the guest has shrunk to half size with a display transfer: a render target, or the
     /// rows of one that the transfer read (a game can draw both screens into one buffer, each

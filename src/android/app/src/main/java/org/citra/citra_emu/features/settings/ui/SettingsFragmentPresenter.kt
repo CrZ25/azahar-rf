@@ -1116,6 +1116,20 @@ class SettingsFragmentPresenter(
         )
     }
 
+    // The bottom screen is 320x240
+    private fun bottomResolutionName(quarters: Int): String = when (quarters) {
+        0 -> settingsActivity.getString(R.string.bottom_resolution_same_as_top)
+
+        4 -> settingsActivity.getString(R.string.bottom_resolution_1x)
+
+        else -> settingsActivity.getString(
+            R.string.internal_resolution_setting_scaled,
+            IntSetting.BOTTOM_RESOLUTION_FACTOR.valueToString(quarters),
+            BOTTOM_SCREEN_WIDTH * quarters / 4,
+            SCREEN_HEIGHT * quarters / 4
+        )
+    }
+
     private fun addGraphicsSettings(sl: ArrayList<SettingsItem>) {
         setSectionTitle(R.string.preferences_graphics)
         sl.apply {
@@ -1188,6 +1202,22 @@ class SettingsFragmentPresenter(
                     IntSetting.RESOLUTION_FACTOR.defaultValue,
                     ownChoices = RESOLUTION_FACTORS.map { resolutionName(it) }.toTypedArray(),
                     ownValues = RESOLUTION_FACTORS
+                )
+            )
+            add(
+                SingleChoiceSetting(
+                    editingSettings,
+                    IntSetting.BOTTOM_RESOLUTION_FACTOR,
+                    R.string.bottom_resolution,
+                    R.string.bottom_resolution_description,
+                    0,
+                    0,
+                    IntSetting.BOTTOM_RESOLUTION_FACTOR.key,
+                    IntSetting.BOTTOM_RESOLUTION_FACTOR.defaultValue,
+                    ownChoices = BOTTOM_RESOLUTION_FACTORS.map {
+                        bottomResolutionName(it)
+                    }.toTypedArray(),
+                    ownValues = BOTTOM_RESOLUTION_FACTORS
                 )
             )
             add(
@@ -2455,7 +2485,12 @@ class SettingsFragmentPresenter(
         // In quarters, as IntSetting.RESOLUTION_FACTOR: by the screen, and from the console's
         // own resolution up to 18 times that
         private val RESOLUTION_FACTORS = intArrayOf(0) + (4..72).toList()
+
+        // In quarters, as IntSetting.BOTTOM_RESOLUTION_FACTOR: the top screen's, and from the
+        // console's own resolution up to 18 times that
+        private val BOTTOM_RESOLUTION_FACTORS = intArrayOf(0) + (4..72).toList()
         private const val SCREEN_WIDTH = 400
+        private const val BOTTOM_SCREEN_WIDTH = 320
         private const val SCREEN_HEIGHT = 240
     }
 }

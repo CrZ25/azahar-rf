@@ -525,6 +525,8 @@ RasterizerVulkan::RasterizerVulkan(Memory::MemorySystem& memory, Pica::PicaCore&
       watch_data{(Common::TraceMarkers::Experiments2() & Common::TraceMarkers::MeasureVertexData) !=
                  0},
       async_shaders{Settings::values.async_shader_compilation.GetValue()} {
+    // (Which screen a picture is for is told by the display buffer it is copied into)
+    res_cache.SetScreenBuffers(pica.regs.framebuffer_config);
 
     vertex_buffers.fill(stream_buffer.Handle());
     // What the cache writes back into the emulated memory may be vertex or index data that a

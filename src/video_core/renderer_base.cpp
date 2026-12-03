@@ -3,7 +3,10 @@
 // Refer to the LICENSE.txt file included.
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <cstdlib>
+#include "common/diagnostics.h"
 #include "common/hitch_tracker.h"
 #include "common/logging/log.h"
 #include "common/settings.h"
@@ -90,6 +93,37 @@ Common::ResolutionScale RendererBase::GetResolutionScaleFactor() {
     const Common::ResolutionScale asked = AskedResolutionScaleFactor();
     const u32 reduction = scale_reduction.load(std::memory_order_relaxed);
     return Reduced(asked, std::min(reduction, MostReduction(asked)));
+}
+
+Common::ResolutionScale RendererBase::GetBottomResolutionScaleFactor() {
+    const Common::ResolutionScale top = GetResolutionScaleFactor();
+    // (Where the screens are told apart: the Vulkan rasterizer tells the cache the display's
+    // buffers, see VideoCore::RasterizerCache::SetScreenBuffers)
+    if (Settings::GetWorkingGraphicsAPI() != Settings::GraphicsAPI::Vulkan) {
+        return top;
+    }
+#ifdef CITRA_ENABLE_TRACE_MARKERS
+    // For measuring: debug.azahar.bottom_scale, the scale in quarters (16 is 4x), comes before
+    // the setting where it is set; nothing or 0 leaves it to the setting. Read anew every so
+    // many calls, so that it can be changed while a game runs (the cache asks once a frame).
+    static std::atomic<u32> steps{0};
+    static std::atomic<u32> calls{0};
+    if ((calls.fetch_add(1, std::memory_order_relaxed) & 31) == 0) {
+        const auto value = Common::Diagnostics::Property("debug.azahar.bottom_scale");
+        const unsigned long asked =
+            value && !value->empty() ? std::strtoul(value->c_str(), nullptr, 10) : 0;
+        steps.store(asked > 18 * Common::ResolutionScale::STEPS ? 0 : static_cast<u32>(asked),
+                    std::memory_order_relaxed);
+    }
+    if (const u32 own = steps.load(std::memory_order_relaxed);
+        own >= Common::ResolutionScale::STEPS) {
+        return Common::ResolutionScale::FromSteps(own);
+    }
+#endif
+    // The setting: 0 for the top screen's scale, which dynamic resolution lowers and raises
+    // for both screens; a scale of its own stays as it is set
+    const float own = Settings::values.bottom_resolution_factor.GetValue();
+    return own >= 1.f ? Common::ResolutionScale::Closest(own) : top;
 }
 
 void RendererBase::GovernResolution() {

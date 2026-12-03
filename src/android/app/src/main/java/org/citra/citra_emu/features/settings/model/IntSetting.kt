@@ -26,6 +26,14 @@ enum class IntSetting(
 
     // In quarters: 4 for the console's own resolution, 0 for one that goes by the screen
     RESOLUTION_FACTOR(SettingKeys.resolution_factor(), CitraSettings.SECTION_RENDERER, 4, 4),
+
+    // In quarters as well: 0 for the top screen's (RESOLUTION_FACTOR)
+    BOTTOM_RESOLUTION_FACTOR(
+        SettingKeys.bottom_resolution_factor(),
+        CitraSettings.SECTION_RENDERER,
+        0,
+        4
+    ),
     STEREOSCOPIC_3D_MODE(SettingKeys.render_3d(), CitraSettings.SECTION_RENDERER, 2),
     STEREOSCOPIC_3D_DEPTH(SettingKeys.factor_3d(), CitraSettings.SECTION_RENDERER, 0),
     STEPS_PER_HOUR(SettingKeys.steps_per_hour(), CitraSettings.SECTION_SYSTEM, 0),

@@ -207,6 +207,11 @@ static const char* android_config_default_file_content = (BOOST_HANA_STRING(R"(
 # factor for the 3DS resolution, in steps of 0.25 (4.5 for 1800x1080)
 )") DECLARE_KEY(resolution_factor) BOOST_HANA_STRING(R"(
 
+# Resolution scale factor of the bottom screen
+# 0 (default): The same as the top screen's (resolution_factor), 1: Native 3DS screen
+# resolution, Otherwise a scale factor for the 3DS resolution, in steps of 0.25
+)") DECLARE_KEY(bottom_resolution_factor) BOOST_HANA_STRING(R"(
+
 # Lower the resolution scale factor (to half of it at the most) while the GPU cannot keep up
 # with the game, and raise it again when it can. Vulkan only.
 # 0 (default): Off, 1: On
