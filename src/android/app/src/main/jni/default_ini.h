@@ -135,7 +135,7 @@ static const char* android_config_default_file_content = (BOOST_HANA_STRING(R"(
 [Core]
 # With the JIT on: run the game's code on the host's processor as it is, where its cores can
 # run 32-bit ARM code; the JIT takes only what cannot run that way
-# 0: JIT only, 1 (default): native where possible
+# 0 (default): JIT only, 1: native where possible
 )") DECLARE_KEY(use_native_execution) BOOST_HANA_STRING(R"(
 
 # Change the Clock Frequency of the emulated 3DS CPU.
