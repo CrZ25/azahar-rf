@@ -589,6 +589,11 @@ enum Experiment5 : std::uint32_t {
     /// very same lines, as before (VideoCore::FrameLiveness::GoBack). Looked at with every
     /// frame; what was left out since is drawn again within the frame.
     LegacyGappedCopies = 1073741824,
+    /// A mesh drawn with the depth test at always that covers its viewport (a backdrop) is not
+    /// taken to make what its depth buffer held needless, as before: the depth is brought up
+    /// to date first, read back from the GPU where another surface has the newest bytes
+    /// (Vulkan::RasterizerVulkan::WantsDepthResets). Looked at with every draw.
+    LegacyBackdropDepth = 2147483648,
 };
 
 /// Bits of `debug.azahar.experiment6`, as those of experiment5

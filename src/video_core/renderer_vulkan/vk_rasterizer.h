@@ -67,7 +67,8 @@ public:
     bool AccelerateDisplay(const Pica::FramebufferConfig& config, PAddr framebuffer_addr,
                            u32 pixel_stride, ScreenInfo& screen_info);
     bool AccelerateDrawBatch(bool is_indexed) override;
-    void NoteDrawOverwrites(bool color, bool depth) override;
+    void NoteDrawOverwrites(bool color, bool depth, bool depth_reset) override;
+    bool WantsDepthResets(bool stencil_too) const override;
     void NoteDrawVertexColour(const std::optional<std::array<u8, 4>>& colour) override {
         draw_vertex_colour = colour;
     }
@@ -580,6 +581,15 @@ private:
     /// Reasons a list's result could not be kept that were told (a bit each)
     u32 capture_failures_told{};
     bool next_draw_overwrites_depth{};
+    /// The draw that comes next gives every pixel of its viewport a new depth, by the pixel's
+    /// middle, and nothing else of the depth buffer there is of use (NoteDrawOverwrites)
+    bool next_draw_resets_depth{};
+    /// That such a draw came was written to the log
+    bool depth_reset_told{};
+    /// The frame a draw last tested the stencil in, 0 for none yet. A game that does not test
+    /// it has no use for what the stencil bits of its depth buffer hold.
+    u64 stencil_tested_frame{};
+    static constexpr u64 STENCIL_FORGOTTEN_AFTER = 600;
 
 public:
     /// The lighting table lookups of the lit draws, each counted with the pixels of its draw's

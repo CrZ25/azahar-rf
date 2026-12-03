@@ -99,7 +99,20 @@ public:
     /// Says what the draw that comes next overwrites: every pixel of the colour buffer in the
     /// area it is confined to, every pixel of depth and stencil there. A renderer that would
     /// fetch what the area held before it draws need not. Said again, with false, after it.
-    virtual void NoteDrawOverwrites([[maybe_unused]] bool color, [[maybe_unused]] bool depth) {}
+    /// depth_reset: every pixel of its viewport gets a new depth from the draw, by the pixel's
+    /// middle only (a backdrop, a mesh drawn with the depth test at always), and what is left
+    /// of the depth buffer there is of no use: the stencil is renewed with it, or the game
+    /// tests no stencil. Worked out only for a renderer that says it has a use for it.
+    virtual void NoteDrawOverwrites([[maybe_unused]] bool color, [[maybe_unused]] bool depth,
+                                    [[maybe_unused]] bool depth_reset = false) {}
+
+    /// Whether to be told of draws that give every pixel of their viewport a new depth
+    /// (NoteDrawOverwrites, depth_reset): finding that out shades a mesh's vertices on the
+    /// CPU. stencil_too: the draw renews the stencil of every pixel as well; one that leaves
+    /// it counts only while the game tests no stencil.
+    virtual bool WantsDepthResets([[maybe_unused]] bool stencil_too) const {
+        return false;
+    }
 
     /// The colour every vertex of the draw that comes next puts out, where it is the same for
     /// all of them and close to a byte (as the fragment shader rounds it), else none. Told only

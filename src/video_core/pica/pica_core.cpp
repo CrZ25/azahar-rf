@@ -3301,7 +3301,15 @@ void PicaCore::DrawArrays(bool is_indexed) {
     const bool may_overwrite_depth = facts.MayOverwriteDepth();
     const bool overwrites =
         (may_overwrite_color || may_overwrite_depth) && facts.CoversViewportExactly();
-    const bool tells_overwrite = overwrites;
+    // A backdrop: every pixel of the viewport gets a new depth from it, by the pixel's middle
+    // (a mesh of hundreds of vertices drawn with the depth test at always), and with it a new
+    // stencil, or the stencil is left as it was. Looked at only for a renderer that has a use
+    // for it: a mesh's vertices are shaded here to find out.
+    const bool resets_depth_values =
+        !(overwrites && may_overwrite_depth) &&
+        (may_overwrite_depth || facts.MayOverwriteDepthValues()) &&
+        rasterizer->WantsDepthResets(may_overwrite_depth) && facts.CoversViewport();
+    const bool tells_overwrite = overwrites || resets_depth_values;
     // A draw that takes the buffer it goes into as a texture, at the pixel each fragment is
     // written to (a filter over the picture done in place): the renderer is told which units
     const u32 own_pixel_units = OwnPixelUnitsOfDraw(is_indexed);
@@ -3311,7 +3319,7 @@ void PicaCore::DrawArrays(bool is_indexed) {
         FlushSoftwareBatch();
     }
     rasterizer->NoteDrawOverwrites(overwrites && may_overwrite_color,
-                                   overwrites && may_overwrite_depth);
+                                   overwrites && may_overwrite_depth, resets_depth_values);
     if (own_pixel_units != 0) {
         rasterizer->NoteDrawReadsOwnPixel(own_pixel_units);
     }

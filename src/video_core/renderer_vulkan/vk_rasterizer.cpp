@@ -1869,9 +1869,16 @@ void RasterizerVulkan::DrawTriangles() {
     stand_in_cpu_draw = false;
 }
 
-void RasterizerVulkan::NoteDrawOverwrites(bool color, bool depth) {
+void RasterizerVulkan::NoteDrawOverwrites(bool color, bool depth, bool depth_reset) {
     next_draw_overwrites_color = color;
     next_draw_overwrites_depth = depth;
+    next_draw_resets_depth = depth_reset;
+}
+
+bool RasterizerVulkan::WantsDepthResets(bool stencil_too) const {
+    return (stencil_too || stencil_tested_frame == 0 ||
+            frame_count - stencil_tested_frame > STENCIL_FORGOTTEN_AFTER) &&
+           (Common::TraceMarkers::Experiments5() & Common::TraceMarkers::LegacyBackdropDepth) == 0;
 }
 
 bool RasterizerVulkan::KeepsListResults() const {
@@ -2166,6 +2173,9 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed) {
 
     const bool shadow_rendering = regs.framebuffer.IsShadowRendering();
     const bool has_stencil = regs.framebuffer.HasStencil();
+    if (has_stencil && regs.framebuffer.output_merger.stencil_test.enable) {
+        stencil_tested_frame = frame_count;
+    }
 
     const bool write_color_fb = shadow_rendering || pipeline_info.GetFinalColorWriteMask(instance);
     const bool write_depth_fb = pipeline_info.IsDepthWriteEnabled();
@@ -2221,12 +2231,33 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed) {
     const bool depth_overwritten =
         next_draw_overwrites_depth && write_depth_fb && !shadow_rendering &&
         (Common::TraceMarkers::Experiments3() & Common::TraceMarkers::LoadOverwrittenDepth) == 0;
+    // The same goes for a backdrop: a mesh drawn with the depth test at always, which gives
+    // every pixel of its viewport a new depth, and a new stencil or one the game does not
+    // test. A game that draws its bloom and its bottom screen into the memory of its depth
+    // buffer and begins each eye with such a backdrop had those pictures read back from the
+    // GPU for depth at the start of every frame, each read waiting for the GPU to be done with
+    // the frame before: the GPU's time and the emulation's came one after the other (Batman:
+    // Arkham Origins Blackgate at 7x on an Adreno 722: a frame in 40 ms with the GPU at work
+    // for 30 of them). Its triangles are known to cover the middle of every pixel, not every
+    // pixel of the host's, so what is said of it ends here: the pass loads the depth image as
+    // it is, and the pixels of the host the backdrop leaves at the viewport's edge keep the
+    // depth the image had, as those beside a viewport narrower than its target do.
+    const bool depth_values_reset =
+        !depth_overwritten && next_draw_resets_depth && write_depth_fb && !shadow_rendering &&
+        (Common::TraceMarkers::Experiments3() & Common::TraceMarkers::LoadOverwrittenDepth) == 0;
+    if (depth_values_reset && !depth_reset_told) {
+        depth_reset_told = true;
+        LOG_INFO(Render_Vulkan,
+                 "A backdrop of {} vertices resets the depth of its viewport: what the depth "
+                 "buffer at {:08X} held there is not brought to it",
+                 static_cast<u32>(regs.pipeline.num_vertices), target.depth_addr);
+    }
     // (Whatever of that ends the pass that is open: this draw goes on where that pass was.
     // And whatever it ends that had this draw's depth buffer leaves it for this draw.)
     renderpass_cache.NoteDrawGetsReady(same_target, shadow_rendering ? 0 : target.depth_addr,
                                        depth_overwritten);
-    auto fb_helper =
-        res_cache.GetFramebufferSurfaces(using_color_fb, using_depth_fb, depth_overwritten);
+    auto fb_helper = res_cache.GetFramebufferSurfaces(using_color_fb, using_depth_fb,
+                                                      depth_overwritten || depth_values_reset);
     // A draw that only tests depth leaves the depth buffer as it was: it is not written, and
     // other surfaces of the same memory keep what they hold. (Dragon Quest VIII tests its
     // scene's depth, a buffer of 512x400, through a target of 512x512 at the same address
