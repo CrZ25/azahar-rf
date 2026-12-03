@@ -510,6 +510,20 @@ private:
     /// The draw being put together has a vertex shader whose source a worker is still writing
     /// (SetupVertexShader): it has no pipeline to draw with yet
     bool vs_pending{false};
+    /// A checking aid, see Common::TraceMarkers::VertexSourcesPendingByTurns: whether the draw
+    /// being put together is to be treated as one whose vertex shader's source is being written
+    bool PendingByTurn() const;
+    /// With the property debug.azahar.left_out set, a line of the log for every draw that is not
+    /// drawn with its own pipeline for the host's vertex shading: what it waits for and what is
+    /// done with it, and a line for the triangles of such draws shaded on the CPU when they are
+    /// drawn (or not)
+    static bool WaitingDrawsLogged();
+    void LogWaitingDraw(const char* waits_for, const char* outcome);
+    /// The triangles being gathered are of such draws (for the log)
+    bool waiting_cpu_batch{};
+    /// Whether the draw being put together was recorded or held for recording (Draw): one that
+    /// was not has left its target as it was
+    bool draw_recorded{};
 
     /// Guest render target and attachments of the previous draw, used to keep attachments bound
     /// across consecutive draws that toggle colour or depth use (see Draw).

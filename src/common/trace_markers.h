@@ -625,6 +625,22 @@ enum Experiment6 : std::uint32_t {
     /// texel apart then shows copies of what is bright beside it, not a glow
     /// (VideoCore::RasterizerCache::AccelerateDisplayTransfer). Looked at with every transfer.
     LegacySteppedBufferDetail = 16,
+    /// A checking aid: in two VBlanks of every 64 the draws the host would shade are treated as
+    /// draws whose vertex shader's source is still being written, as the first draw with a new
+    /// vertex shader is (RasterizerVulkan::SetupVertexShader): what a cold shader cache does to
+    /// the picture, at known times and with the caches warm. With 128 only draws of up to six
+    /// vertices, with 256 only larger ones, with 512 none of more than 24 (so 256 and 512: those
+    /// of 7 to 24, the quads of a filter drawn several at a time). Looked at with every draw.
+    VertexSourcesPendingByTurns = 64,
+    PendingByTurnsSmallOnly = 128,
+    PendingByTurnsLargeOnly = 256,
+    PendingByTurnsUpTo24 = 512,
+    /// A draw that is put together and then not drawn (its vertices go to be shaded on the CPU
+    /// and come back as another draw, or it is left out while its pipeline is built) counts as
+    /// having written its target all the same, as before: every other surface in the memory of
+    /// its viewport is then no longer valid, the smaller pictures a game keeps beside each other
+    /// in one buffer among them (RasterizerVulkan::Draw). Looked at with every such draw.
+    LegacyUndrawnTargetWrites = 1024,
 };
 
 /// A hold-up of the emulation asked for through `debug.azahar.stall`, as

@@ -5,6 +5,7 @@
 #include <cmath>
 #include "common/alignment.h"
 #include "common/data_cache.h"
+#include "common/diagnostics.h"
 #include "common/hitch_tracker.h"
 #include "common/literals.h"
 #include "common/logging/log.h"
@@ -1065,6 +1066,7 @@ bool RasterizerVulkan::SetupVertexShader() {
     vs_pending = false;
     if (site_matches && site->has_vs) {
         pipeline_cache.RestoreShader(ProgramType::VS, site->vs);
+        vs_pending = PendingByTurn();
         return true;
     }
     // With shaders compiled in the background the source of a new vertex shader is written
@@ -1080,7 +1082,66 @@ bool RasterizerVulkan::SetupVertexShader() {
         site->vs = pipeline_cache.ChosenFor(ProgramType::VS);
         site->has_vs = true;
     }
+    if (vs_pending && WaitingDrawsLogged()) [[unlikely]] {
+        const u16 bools = static_cast<u16>(regs.vs.bool_uniforms.Value());
+        const u32 entry = regs.vs.main_offset;
+        const auto reached = pica.vs_setup.GetReached(entry);
+        LOG_INFO(Render_Vulkan,
+                 "VS pending: frame {} program {:016X} of {} words, swizzle {:016X} of {} words, "
+                 "entry {:03X}, bools {:04X} of which tested {:04X} with {:04X}, {} vertices; as "
+                 "far as it is run: code {:016X}, descriptors {:016X}",
+                 frame_count, pica.vs_setup.GetProgramCodeHash(),
+                 pica.vs_setup.GetBiggestProgramSize(), pica.vs_setup.GetSwizzleDataHash(),
+                 pica.vs_setup.GetBiggestSwizzleSize(), entry, bools, reached.tested_bools,
+                 static_cast<u16>(bools & reached.tested_bools),
+                 static_cast<u32>(regs.pipeline.num_vertices), reached.code_hash,
+                 reached.swizzle_hash);
+    }
+    if (usable) {
+        vs_pending = PendingByTurn();
+    }
     return usable || vs_pending;
+}
+
+bool RasterizerVulkan::PendingByTurn() const {
+    const u32 switches = Common::TraceMarkers::Experiments6();
+    if ((switches & Common::TraceMarkers::VertexSourcesPendingByTurns) == 0) [[likely]] {
+        return false;
+    }
+    if (frame_count % 64 >= 2) {
+        return false;
+    }
+    const u32 vertices = regs.pipeline.num_vertices;
+    const bool small = vertices <= 6;
+    return ((switches & Common::TraceMarkers::PendingByTurnsSmallOnly) == 0 || small) &&
+           ((switches & Common::TraceMarkers::PendingByTurnsLargeOnly) == 0 || !small) &&
+           ((switches & Common::TraceMarkers::PendingByTurnsUpTo24) == 0 || vertices <= 24);
+}
+
+bool RasterizerVulkan::WaitingDrawsLogged() {
+    static const bool wanted = [] {
+        const auto value = Common::Diagnostics::Property("debug.azahar.left_out");
+        return value && !value->empty() && *value != "0";
+    }();
+    return wanted;
+}
+
+void RasterizerVulkan::LogWaitingDraw(const char* waits_for, const char* outcome) {
+    if (!WaitingDrawsLogged()) [[likely]] {
+        return;
+    }
+    const auto& merger = regs.framebuffer.output_merger;
+    LOG_INFO(Render_Vulkan,
+             "Waiting draw: frame {} for {}: {} | {} vertices, target {:08X} {}x{}, blend {} "
+             "({} {}), depth write {}, pipeline {:016X} fs {:016X}",
+             frame_count, waits_for, outcome, static_cast<u32>(regs.pipeline.num_vertices),
+             regs.framebuffer.framebuffer.GetColorBufferPhysicalAddress(),
+             regs.framebuffer.framebuffer.GetWidth(), regs.framebuffer.framebuffer.GetHeight(),
+             merger.alphablend_enable != 0 ? 1 : 0,
+             static_cast<u32>(merger.alpha_blending.factor_source_rgb.Value()),
+             static_cast<u32>(merger.alpha_blending.factor_dest_rgb.Value()),
+             merger.depth_write_enable != 0 ? 1 : 0, pipeline_info.Hash(),
+             pipeline_cache.ChosenFor(ProgramType::FS).hash);
 }
 
 bool RasterizerVulkan::SetupGeometryShader() {
@@ -1198,15 +1259,21 @@ bool RasterizerVulkan::AccelerateDrawBatchInternal(bool is_indexed) {
         // that when this fails)
         if (vertices > 6 || !SmallDrawMustShow(is_indexed)) {
             if (StandInOnCpu(vertices)) {
+                LogWaitingDraw("its vertex source", "shaded on the CPU, not waited for");
+                waiting_cpu_batch = true;
                 return false;
             }
+            LogWaitingDraw("its vertex source", "left out");
             left_out_draw = LeftOutDraw{2, pipeline_info.Hash(), frame_count};
             return true;
         }
         LOG_SHADER_TIMING("Small draw shown with its vertices shaded on the CPU");
+        LogWaitingDraw("its vertex source", "small, shaded on the CPU and waited for");
+        waiting_cpu_batch = true;
         return false;
     }
     GraphicsPipeline* pipeline = pipeline_cache.FindPipeline(pipeline_info, !async_shaders);
+    const bool own_there = pipeline != nullptr;
     // Not built yet: drawn with the stand-in for its fragment shader, where that is asked for
     // and can be had at once
     PipelineInfo stand_in_info{};
@@ -1231,13 +1298,18 @@ bool RasterizerVulkan::AccelerateDrawBatchInternal(bool is_indexed) {
             // draw was counted as left out for that, and is counted again where it is drawn.)
             if (StandInOnCpu(vertices)) {
                 stand_in_not_ready--;
+                LogWaitingDraw("its pipeline", "shaded on the CPU, not waited for");
+                waiting_cpu_batch = true;
                 return false;
             }
+            LogWaitingDraw("its pipeline", "left out");
             left_out_draw = LeftOutDraw{1, pipeline_info.Hash(), frame_count};
             return true;
         }
         if ((Common::TraceMarkers::Experiments2() & Common::TraceMarkers::LegacySmallDrawWait) ==
             0) {
+            LogWaitingDraw("its pipeline", "small, shaded on the CPU and waited for");
+            waiting_cpu_batch = true;
             // It has to be drawn now, but not with this pipeline: its vertex shader can take
             // the driver tens of milliseconds, and the render thread would stand still for
             // them. The caller shades the few vertices on the CPU when this fails and draws
@@ -1251,6 +1323,10 @@ bool RasterizerVulkan::AccelerateDrawBatchInternal(bool is_indexed) {
         if (!pipeline) {
             return true;
         }
+    }
+
+    if (stood_in && !own_there) {
+        LogWaitingDraw("its pipeline", "drawn with the stand-in");
     }
 
     HeldDraw draw{};
@@ -1270,6 +1346,7 @@ bool RasterizerVulkan::AccelerateDrawBatchInternal(bool is_indexed) {
     draw.reads_target = own_pixel != 0;
     KeepPassOpen();
     HoldOrRecord(draw);
+    draw_recorded = true;
     if (stood_in) {
         pipeline_cache.RestoreShader(ProgramType::FS, own_shader);
     }
@@ -1856,6 +1933,11 @@ void RasterizerVulkan::DrawTriangles() {
             EndStandInCpuShading();
             stand_in_cpu_draw = false;
         }
+        if (waiting_cpu_batch && WaitingDrawsLogged()) [[unlikely]] {
+            LOG_INFO(Render_Vulkan, "Waiting draws' triangles: frame {}, none left to draw",
+                     frame_count);
+        }
+        waiting_cpu_batch = false;
         return;
     }
 
@@ -1867,6 +1949,7 @@ void RasterizerVulkan::DrawTriangles() {
 
     Draw(false, false);
     stand_in_cpu_draw = false;
+    waiting_cpu_batch = false;
 }
 
 void RasterizerVulkan::NoteDrawOverwrites(bool color, bool depth, bool depth_reset) {
@@ -2742,6 +2825,7 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed) {
 
     // Draw the vertex batch
     bool succeeded = true;
+    draw_recorded = false;
     if (accelerate) {
         succeeded = AccelerateDrawBatchInternal(is_indexed);
     } else {
@@ -2772,14 +2856,29 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed) {
             }
         }
         // (A draw shaded here only so as not to be left out is not waited for: StandInOnCpu)
+        bool waited = false;
         if (!draw.pipeline && !stand_in_cpu_draw) {
             draw.pipeline = pipeline_cache.FindPipeline(pipeline_info, true);
+            waited = true;
         }
         if (stand_in_cpu_draw && stood_in) {
             stand_in_cpu_draws++;
         } else if (stand_in_cpu_draw && !draw.pipeline) {
             // (Neither its own pipeline, built meanwhile, nor the stand-in's is there)
             stand_in_cpu_not_drawn++;
+        }
+        if (waiting_cpu_batch && WaitingDrawsLogged()) [[unlikely]] {
+            LOG_INFO(Render_Vulkan,
+                     "Waiting draws' triangles: frame {}, {} vertices, {} | target {:08X}, not "
+                     "waited for {}, fs {:016X}",
+                     frame_count, vertex_count,
+                     stood_in         ? "drawn with the stand-in"
+                     : !draw.pipeline ? "NOT DRAWN"
+                     : waited         ? "drawn with their own pipeline, waited for"
+                                      : "drawn with their own pipeline, there at once",
+                     regs.framebuffer.framebuffer.GetColorBufferPhysicalAddress(),
+                     stand_in_cpu_draw ? 1 : 0,
+                     stood_in ? own_shader.hash : pipeline_cache.ChosenFor(ProgramType::FS).hash);
         }
         if (!stood_in) {
             draw.info = pipeline_info;
@@ -2791,6 +2890,7 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed) {
         if (draw.pipeline) {
             KeepPassOpen();
             HoldOrRecord(draw);
+            draw_recorded = true;
         }
         if (stood_in) {
             pipeline_cache.RestoreShader(ProgramType::FS, own_shader);
@@ -2800,6 +2900,20 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed) {
                                            std::chrono::steady_clock::now() - cpu_draw_start)
                                            .count();
         }
+    }
+    // Nothing was drawn: the vertices go to be shaded on the CPU and come back as a draw of their
+    // own, or the draw is left out while its pipeline is built. The target is then as it was, and
+    // is not counted as written. Counted so, every other surface in the memory of the viewport
+    // stopped being valid, with the target as the one to bring them back from, the pictures a
+    // game keeps beside each other in one buffer among them: Fire Emblem Echoes: Shadows of
+    // Valentia halves its scene twice into the buffer it draws its glow in and blurs each half
+    // with quads of 18 vertices drawn into the same viewport, and every frame in which such a
+    // draw came back from the CPU was shown without its glow, a quarter darker (with a cold
+    // shader cache 8 to 16 frames in the first ten seconds of a battle; as before with
+    // debug.azahar.experiment6 1024).
+    if (!draw_recorded && (Common::TraceMarkers::Experiments6() &
+                           Common::TraceMarkers::LegacyUndrawnTargetWrites) == 0) {
+        fb_helper.SetWrittenAttachments(false, false);
     }
 
     vertex_batch.clear();
