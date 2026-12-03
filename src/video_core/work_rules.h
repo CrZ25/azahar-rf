@@ -74,6 +74,12 @@ struct DrawTextureRows {
     std::array<bool, 3> known{};
     std::array<f32, 3> scale{};
     std::array<f32, 3> offset{};
+    /// The rows the draw's vertices lie between, counted as above: its triangles reach no
+    /// pixel below `bottom` or above `top`. A game draws the image of each eye into a part of
+    /// a buffer of its own with one viewport for all of it.
+    bool span_known{};
+    f32 bottom{};
+    f32 top{};
 };
 
 /// What a draw reads and writes that puts what its texture 0 holds into its target pixel for

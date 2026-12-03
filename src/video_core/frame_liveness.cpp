@@ -6,6 +6,7 @@
 #include <cmath>
 #include <functional>
 #include <limits>
+#include <string>
 #include <tuple>
 #include "common/alignment.h"
 #include "common/assert.h"
@@ -361,6 +362,48 @@ bool FrameLiveness::NeededRows(const Step& step, const MemoryRanges& live, u32& 
     return last > first;
 }
 
+bool FrameLiveness::FollowsRowsOfTransfers() {
+    return (Common::TraceMarkers::Experiments6() & Common::TraceMarkers::LegacyWholeTransfers) == 0;
+}
+
+bool FrameLiveness::TransferRows(const Step& step, const MemoryRanges& live, bool images,
+                                 u32& first, u32& last) const {
+    // An image looked for as such is one whole, and so is one that is on display where the
+    // steps that go into an image are asked for. Otherwise what is wanted of it is the rows
+    // that lie in a place on display, and those that something needed reads.
+    if (images && step.is_image) {
+        first = step.first_row;
+        last = step.last_row;
+        return true;
+    }
+    MemoryRange wanted = live.Hull(step.writes[0]);
+    if (!images && step.shown) {
+        for (const ShownPlace& place : shown_places) {
+            if (!place.range.Overlaps(step.writes[0])) {
+                continue;
+            }
+            const PAddr start = std::max(place.range.start, step.writes[0].start);
+            const PAddr end = std::min(place.range.end, step.writes[0].end);
+            if (wanted.Empty()) {
+                wanted = MemoryRange{start, end};
+            } else {
+                wanted.start = std::min(wanted.start, start);
+                wanted.end = std::max(wanted.end, end);
+            }
+        }
+    }
+    if (wanted.Empty()) {
+        return false;
+    }
+    const u32 bytes = step.row_bytes[0];
+    first = std::max(Common::AlignDown((wanted.start - step.buffer_start[0]) / bytes, TILE_ROWS),
+                     step.first_row);
+    last = std::min(
+        Common::AlignUp((wanted.end - step.buffer_start[0] + bytes - 1) / bytes, TILE_ROWS),
+        step.last_row);
+    return last > first;
+}
+
 void FrameLiveness::AddReadsFor(const Step& step, u32 first, u32 last, MemoryRanges& live) {
     for (std::size_t index = 0; index < step.reads.size(); index++) {
         const MemoryRange& read = step.reads[index];
@@ -375,16 +418,44 @@ void FrameLiveness::AddReadsFor(const Step& step, u32 first, u32 last, MemoryRan
             const f32 one_end = link.scale * static_cast<f32>(first) + link.offset;
             const f32 other_end = link.scale * static_cast<f32>(last) + link.offset;
             const f32 rows = static_cast<f32>(link.rows);
-            const f32 low = std::clamp(std::min(one_end, other_end) + ROW_SLACK, 0.f, rows);
-            const f32 high = std::clamp(std::max(one_end, other_end) - ROW_SLACK, 0.f, rows);
-            const u32 low_row = Common::AlignDown(static_cast<u32>(std::floor(low)), TILE_ROWS);
-            const u32 high_row =
-                std::min(link.rows, Common::AlignUp(static_cast<u32>(std::ceil(high)), TILE_ROWS));
-            if (high_row > low_row) {
-                live.Add(MemoryRange{read.start + low_row * link.row_bytes,
-                                     std::min(read.end, read.start + high_row * link.row_bytes),
-                                     read.layout});
+            const f32 low = std::min(one_end, other_end) + ROW_SLACK;
+            const f32 high = std::max(one_end, other_end) - ROW_SLACK;
+            const auto add = [&live, &read, &link, rows](f32 from, f32 to) {
+                const u32 low_row = Common::AlignDown(
+                    static_cast<u32>(std::floor(std::clamp(from, 0.f, rows))), TILE_ROWS);
+                const u32 high_row = std::min(
+                    link.rows,
+                    Common::AlignUp(static_cast<u32>(std::ceil(std::clamp(to, 0.f, rows))),
+                                    TILE_ROWS));
+                if (high_row > low_row) {
+                    live.Add(
+                        MemoryRange{read.start + low_row * link.row_bytes,
+                                    std::min(read.end, read.start + high_row * link.row_bytes),
+                                    read.layout});
+                }
+            };
+            if (link.edge == Link::Edge::Stops) {
+                // Past the texture's edge the row at the edge is taken (or none): also where
+                // all of these rows lie past it
+                add(std::min(low, rows - 1.f), std::max(high, 1.f));
+                break;
             }
+            // Or the rows come round again
+            if (link.PastEdge(first, last)) {
+                if (low < -rows || high > 2.f * rows) {
+                    // (More than once round: any of it)
+                    live.Add(read);
+                    break;
+                }
+                const bool mirrors = link.edge == Link::Edge::Mirrors;
+                if (low < 0.f) {
+                    mirrors ? add(0.f, -low) : add(rows + low, rows);
+                }
+                if (high > rows) {
+                    mirrors ? add(2.f * rows - high, rows) : add(0.f, high - rows);
+                }
+            }
+            add(low, high);
             break;
         }
         default:
@@ -414,16 +485,64 @@ bool FrameLiveness::StaleRows(const Step& step, u32& first, u32& last,
             to = Common::AlignUp((hull.end - start + bytes - 1) / bytes, TILE_ROWS);
         } else if (link.how == Link::How::Mapped) {
             // The rows of the target that take from the stale rows of the texture
+            const f32 rows = static_cast<f32>(link.rows);
             const f32 texture_from = static_cast<f32>((hull.start - read.start) / link.row_bytes);
             const f32 texture_to =
                 static_cast<f32>((hull.end - read.start + link.row_bytes - 1) / link.row_bytes);
-            const f32 one_end = (texture_from - link.offset) / link.scale;
-            const f32 other_end = (texture_to - link.offset) / link.scale;
             const f32 most = static_cast<f32>(step.last_row);
-            const f32 low = std::clamp(std::min(one_end, other_end) + ROW_SLACK, 0.f, most);
-            const f32 high = std::clamp(std::max(one_end, other_end) - ROW_SLACK, 0.f, most);
-            from = Common::AlignDown(static_cast<u32>(std::floor(low)), TILE_ROWS);
-            to = Common::AlignUp(static_cast<u32>(std::ceil(high)), TILE_ROWS);
+            from = step.last_row;
+            to = step.first_row;
+            const auto take = [&link, &step, &from, &to, most](f32 from_row, f32 to_row) {
+                const f32 one_end = (from_row - link.offset) / link.scale;
+                const f32 other_end = (to_row - link.offset) / link.scale;
+                const f32 low = std::clamp(std::min(one_end, other_end) + ROW_SLACK, 0.f, most);
+                const f32 high = std::clamp(std::max(one_end, other_end) - ROW_SLACK, 0.f, most);
+                const u32 low_row =
+                    std::max(Common::AlignDown(static_cast<u32>(std::floor(low)), TILE_ROWS),
+                             step.first_row);
+                const u32 high_row =
+                    std::min(Common::AlignUp(static_cast<u32>(std::ceil(high)), TILE_ROWS),
+                             step.last_row);
+                if (high_row > low_row) {
+                    from = std::min(from, low_row);
+                    to = std::max(to, high_row);
+                }
+            };
+            if (link.edge == Link::Edge::Stops) {
+                // The row at the texture's edge is also what the rows of the target past that
+                // edge take
+                constexpr f32 FAR_AWAY = 1e9f;
+                take(texture_from <= 0.f ? -FAR_AWAY : texture_from,
+                     texture_to >= rows ? FAR_AWAY : texture_to);
+            } else if (!link.PastEdge(step.first_row, step.last_row)) {
+                take(texture_from, texture_to);
+            } else {
+                // The rows come round again past the texture's edge: the rows of the target
+                // that take from the stale rows there as well
+                const f32 one_end = link.scale * static_cast<f32>(step.first_row) + link.offset;
+                const f32 other_end = link.scale * static_cast<f32>(step.last_row) + link.offset;
+                if (std::min(one_end, other_end) < -rows ||
+                    std::max(one_end, other_end) > 2.f * rows) {
+                    // (More than once round: any row of the target)
+                    from = step.first_row;
+                    to = step.last_row;
+                } else {
+                    // (As with what is needed: only the rows of the target more than a row
+                    // past the edge count as taking from where the rows come round to)
+                    const bool mirrors = link.edge == Link::Edge::Mirrors;
+                    const f32 below_from = mirrors ? -texture_to : texture_from - rows;
+                    const f32 below_to = mirrors ? -texture_from : texture_to - rows;
+                    const f32 above_from = mirrors ? 2.f * rows - texture_to : texture_from + rows;
+                    const f32 above_to = mirrors ? 2.f * rows - texture_from : texture_to + rows;
+                    take(texture_from, texture_to);
+                    if (below_from < -1.f) {
+                        take(below_from, std::min(below_to, -1.f));
+                    }
+                    if (above_to > rows + 1.f) {
+                        take(std::max(above_from, rows + 1.f), above_to);
+                    }
+                }
+            }
         }
         from = std::max(from, step.first_row);
         to = std::min(to, step.last_row);
@@ -888,6 +1007,21 @@ bool FrameLiveness::ShouldAllowDraw(const Pica::RegsInternal& regs, bool replace
             bottom = std::max(bottom, static_cast<f32>(rasterizer.scissor_test.y1));
             top = std::min(top, static_cast<f32>(rasterizer.scissor_test.y2) + 1.f);
         }
+        // A draw of a few vertices reaches no further than they lie. A game that keeps the
+        // images of both eyes in one buffer makes the smaller images its bloom is built from
+        // with a draw for each eye, into a part of a buffer each, through a viewport of the
+        // whole buffer: taken to write all of that, the draw for the eye that is not shown
+        // counted as making what the other eye's image is read from.
+        // (By a row at the least: a draw over all of its viewport has its vertices a part of
+        // a pixel inside the edges or outside of them, and is one that writes all the rows)
+        if (texture_rows != nullptr && texture_rows->span_known && FollowsRowsOfTransfers()) {
+            if (texture_rows->bottom >= bottom + 1.f) {
+                bottom = texture_rows->bottom;
+            }
+            if (texture_rows->top <= top - 1.f) {
+                top = texture_rows->top;
+            }
+        }
         const bool whole_viewport = bottom == viewport_bottom && top == viewport_top;
         bottom = std::clamp(std::floor(bottom), 0.f, static_cast<f32>(height));
         top = std::clamp(std::ceil(top), 0.f, static_cast<f32>(height));
@@ -1001,17 +1135,50 @@ bool FrameLiveness::ShouldAllowDraw(const Pica::RegsInternal& regs, bool replace
                 const f32 scale = texture_rows->scale[set] * rows;
                 const f32 offset =
                     rows - scale * static_cast<f32>(height) - texture_rows->offset[set] * rows;
-                // Not one that repeats or stops at its edge within the draw, and not one
-                // row for all of the target
-                const f32 one_end = scale * static_cast<f32>(step.first_row) + offset;
-                const f32 other_end = scale * static_cast<f32>(step.last_row) + offset;
-                if (std::abs(scale) > 1.f / 64.f && std::min(one_end, other_end) >= -1.f &&
-                    std::max(one_end, other_end) <= rows + 1.f) {
-                    link = Link{.how = Link::How::Mapped,
-                                .scale = scale,
-                                .offset = offset,
-                                .row_bytes = row_bytes,
-                                .rows = texture.config.height};
+                // Not one row for all of the target. Where the coordinates run past the
+                // texture's edge within the draw, the rows of the target that stay inside it
+                // still take from the rows they map to: a blur over a whole buffer takes
+                // rows a row and a half up and down from each one, and counted as reading all
+                // of its source, which made both eyes' parts of a buffer that holds both
+                // needed for the part of one (Batman: Arkham Origins Blackgate).
+                // Past the edge the row at the edge is taken, or none, or the rows come round
+                // again, each followed as it is.
+                using Config = TexturingRegs::TextureConfig;
+                const auto wrap = texture.config.wrap_t.Value();
+                const Link mapped{.how = Link::How::Mapped,
+                                  .scale = scale,
+                                  .offset = offset,
+                                  .row_bytes = row_bytes,
+                                  .rows = texture.config.height,
+                                  .edge = wrap == Config::Repeat || wrap == Config::Repeat2 ||
+                                                  wrap == Config::Repeat3
+                                              ? Link::Edge::Repeats
+                                              : wrap == Config::MirroredRepeat
+                                                    ? Link::Edge::Mirrors
+                                                    : Link::Edge::Stops};
+                // (Not past the edge with the two ways that do one thing at one edge and
+                // another at the other)
+                const bool inside_only =
+                    wrap == Config::ClampToEdge2 || wrap == Config::ClampToBorder2 ||
+                    (Common::TraceMarkers::Experiments6() &
+                     Common::TraceMarkers::LegacyRowsInsideTexture) != 0;
+                const bool past_edge = mapped.PastEdge(step.first_row, step.last_row);
+                if (std::abs(scale) > 1.f / 64.f && !(inside_only && past_edge)) {
+                    link = mapped;
+                    if (past_edge && !past_edge_told) {
+                        past_edge_told = true;
+                        LOG_INFO(HW_GPU,
+                                 "Unseen work: a draw into {:08X} takes rows {:.2f} to {:.2f} of "
+                                 "the {} rows of the texture at {:08X}, past its edge (where its "
+                                 "rows {}); its rows are followed all the same",
+                                 colour_range.start,
+                                 scale * static_cast<f32>(step.first_row) + offset,
+                                 scale * static_cast<f32>(step.last_row) + offset,
+                                 texture.config.height.Value(), address,
+                                 mapped.edge == Link::Edge::Stops
+                                     ? "stop"
+                                     : mapped.edge == Link::Edge::Repeats ? "repeat" : "mirror");
+                    }
                 }
             }
             AddRead(step, MemoryRange{address, address + size, layout}, link);
@@ -1071,6 +1238,7 @@ bool FrameLiveness::ShouldAllowTransfer(const Pica::DisplayTransferConfig& confi
     Step step;
     MemoryRange source;
     MemoryRange destination;
+    Link rows_link;
     if (config.is_texture_copy) {
         // Lines of bytes with gaps between them, on either side
         const u32 size = Common::AlignDown(config.texture_copy.size, 16);
@@ -1121,6 +1289,27 @@ bool FrameLiveness::ShouldAllowTransfer(const Pica::DisplayTransferConfig& confi
         destination = {output, output + width * height * Pica::BytesPerPixel(config.output_format)};
         step.kind = Kind::Transfer;
         step.replaces = true;
+        // A row of what it puts out is made from a row of what it reads (from two, where it
+        // halves the rows), so what is needed of it is followed by rows, as with a draw. A
+        // game that keeps both eyes in one buffer sends both to the screen's memory with one
+        // transfer, the image for the eye on display first and the other right behind it:
+        // taken as shown whole, it made all of both eyes needed.
+        const u32 out_row_bytes = width * Pica::BytesPerPixel(config.output_format);
+        const u32 in_row_bytes = config.input_width * bytes_per_pixel;
+        if (height != 0 && out_row_bytes != 0 && in_row_bytes != 0 && FollowsRowsOfTransfers()) {
+            step.last_row = height;
+            step.buffer_start[0] = output;
+            step.row_bytes[0] = out_row_bytes;
+            const f32 per_row =
+                config.scaling == Pica::DisplayTransferConfig::ScaleXY ? 2.f : 1.f;
+            rows_link = Link{.how = Link::How::Mapped,
+                             .scale = config.flip_vertically ? -per_row : per_row,
+                             .offset = config.flip_vertically
+                                           ? per_row * static_cast<f32>(height)
+                                           : 0.f,
+                             .row_bytes = in_row_bytes,
+                             .rows = rows_read};
+        }
     }
     if (destination.Empty()) {
         return true;
@@ -1128,7 +1317,11 @@ bool FrameLiveness::ShouldAllowTransfer(const Pica::DisplayTransferConfig& confi
     step.writes[0] = destination;
     NoteWritten(destination);
     NoteWholeWrite(destination);
-    AddRead(step, source);
+    AddRead(step, source, rows_link);
+    if (step.reads.empty()) {
+        // (Nothing the GPU wrote is read: nothing to go by rows with)
+        step.last_row = 0;
+    }
 
     u64 base = Mix(static_cast<u64>(step.kind), (static_cast<u64>(input) << 32) | output);
     base = Mix(base, (static_cast<u64>(destination.end) << 1) | (step.replaces ? 1 : 0));
@@ -1233,9 +1426,12 @@ void FrameLiveness::CarryOut(const Step& step) {
         u32 first_stale = 0;
         u32 last_stale = 0;
         const MemoryRange* stale_for_rows = nullptr;
+        // (Of a transfer, what is made from stale rows is on display only where those rows of
+        // what it puts out lie in a place that is)
         if (!StaleRows(step, first_stale, last_stale, stale_for_rows)) {
             renew();
-        } else if (step.shown) {
+        } else if (step.shown && (step.kind != Kind::Transfer ||
+                                  IsShown(RowsOf(step, 0, first_stale, last_stale)))) {
             Mispredicted(names[kind], *stale_for_rows);
         } else {
             renew();
@@ -1405,10 +1601,12 @@ bool FrameLiveness::GoBack(bool images, std::vector<bool>& found) const {
         for (std::size_t index = total; index-- > 0;) {
             const Step& step = StepAt(index);
             if (step.last_row != 0) {
-                // A draw: what it reads depends on which of its rows are needed
+                // A draw, or a transfer: what it reads depends on which of its rows are needed
                 u32 first = 0;
                 u32 last = 0;
-                found[index] = NeededRows(step, live, first, last);
+                found[index] = step.kind == Kind::Transfer
+                                   ? TransferRows(step, live, images, first, last)
+                                   : NeededRows(step, live, first, last);
                 if (!found[index]) {
                     continue;
                 }
@@ -1556,6 +1754,12 @@ void FrameLiveness::LookAtLastFrames() {
     if (total == 0) {
         return;
     }
+    if ((Common::TraceMarkers::Experiments6() & Common::TraceMarkers::ExplainUnseenWork) == 0) {
+        explained = false;
+    } else if (!explained && !previous.empty() && !current.empty()) {
+        explained = true;
+        Explain();
+    }
     // Frames repeat. What a look finds comes from the steps of the two frames alone, so two
     // frames made of the steps of two frames looked at before give what that look gave, for
     // each kind of work: entered again as it was found then.
@@ -1644,6 +1848,123 @@ void FrameLiveness::LookAtLastFrames() {
         }
     }
     kept.valid = true;
+}
+
+void FrameLiveness::Explain() const {
+    // The look once more, with who reads what kept beside what is read
+    struct Wanted {
+        MemoryRange range;
+        std::size_t reader;
+    };
+    static constexpr std::array<const char*, static_cast<std::size_t>(Kind::Count)> names{
+        "draw", "copy", "transfer", "fill", "read by the game"};
+    const std::size_t total = previous.size() + current.size();
+    const bool lines_replace = (Common::TraceMarkers::Experiments5() &
+                                Common::TraceMarkers::LegacyGappedCopies) == 0;
+    const auto describe = [this](std::size_t index) {
+        const Step& step = StepAt(index);
+        std::string text = fmt::format("#{} {}", index, names[static_cast<std::size_t>(step.kind)]);
+        if (!step.writes[0].Empty()) {
+            text += fmt::format(" into {:08X}-{:08X}", step.writes[0].start, step.writes[0].end);
+        }
+        if (!step.writes[1].Empty()) {
+            text += fmt::format(" and {:08X}-{:08X}", step.writes[1].start, step.writes[1].end);
+        }
+        if (step.last_row != 0) {
+            text += fmt::format(" rows {}-{}", step.first_row, step.last_row);
+        }
+        return text;
+    };
+    MemoryRanges live;
+    std::vector<Wanted> who;
+    std::vector<std::string> lines;
+    for (int round = 0; round < MAX_ROUNDS; round++) {
+        const MemoryRanges at_end = live;
+        lines.clear();
+        std::vector<u64> told;
+        for (std::size_t index = total; index-- > 0;) {
+            const Step& step = StepAt(index);
+            // Who reads what it writes: the step nearest after it that does
+            const Wanted* reader = nullptr;
+            for (const Wanted& wanted : who) {
+                for (const MemoryRange& write : step.writes) {
+                    if (!write.Empty() && wanted.range.Overlaps(write) &&
+                        wanted.range.SameImage(write) &&
+                        (reader == nullptr || wanted.reader < reader->reader)) {
+                        reader = &wanted;
+                    }
+                }
+            }
+            bool found = false;
+            u32 first = 0;
+            u32 last = 0;
+            MemoryRanges reads;
+            if (step.last_row != 0) {
+                found = step.kind == Kind::Transfer ? TransferRows(step, live, false, first, last)
+                                                    : NeededRows(step, live, first, last);
+                if (found) {
+                    AddReadsFor(step, first, last, reads);
+                }
+            } else {
+                const bool in_lines = lines_replace && step.lines.line != 0;
+                found = step.shown ||
+                        (in_lines ? live.IntersectsLines(step.writes[0], step.lines)
+                                  : live.Intersects(step.writes[0])) ||
+                        live.Intersects(step.writes[1]);
+                if (found) {
+                    for (const MemoryRange& read : step.reads) {
+                        reads.Add(read);
+                    }
+                }
+            }
+            if (index >= previous.size() && std::ranges::find(told, step.key) == told.end()) {
+                told.push_back(step.key);
+                std::string line = describe(index);
+                if (!found) {
+                    line += ": not needed";
+                } else {
+                    line += step.last_row != 0 ? fmt::format(": needed for rows {}-{}", first, last)
+                                               : std::string{": needed"};
+                    if (reader != nullptr) {
+                        line += fmt::format(", read at {:08X}-{:08X} (layout {:X}) by {}",
+                                            reader->range.start, reader->range.end,
+                                            reader->range.layout, describe(reader->reader));
+                    } else if (step.shown) {
+                        line += ", on display";
+                    }
+                }
+                lines.push_back(std::move(line));
+            }
+            if (!found) {
+                continue;
+            }
+            const auto forget = [&who](const MemoryRange& range) {
+                CutOut(who, range, &Wanted::range);
+            };
+            if (step.replaces) {
+                live.Remove(step.writes[0]);
+                forget(step.writes[0]);
+            } else if (step.last_row == 0 && lines_replace && step.lines.line != 0) {
+                live.RemoveLines(step.writes[0], step.lines);
+            }
+            if (step.last_row != 0 && step.replaces_depth) {
+                live.Remove(step.writes[1]);
+                forget(step.writes[1]);
+            }
+            reads.ForEach([&](const MemoryRange& read) {
+                live.Add(read);
+                who.push_back(Wanted{read, index});
+            });
+        }
+        if (live == at_end) {
+            break;
+        }
+    }
+    LOG_INFO(HW_GPU, "Unseen work, the last frame's {} steps by kind, last to first ({} kinds):",
+             current.size(), lines.size());
+    for (const std::string& line : lines) {
+        LOG_INFO(HW_GPU, "Unseen work:   {}", line);
+    }
 }
 
 u64 FrameLiveness::HashOf(const std::vector<Step>& steps) {

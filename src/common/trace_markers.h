@@ -603,6 +603,23 @@ enum Experiment6 : std::uint32_t {
     /// before: the colour buffer then has an image for each shape, copied to each other
     /// (VideoCore::RasterizerCache::GetFramebufferSurfaces). Looked at with every look-up.
     LegacyOneSidedShape = 1,
+    /// For the look at which work is seen, a display transfer into a place on display counts
+    /// as shown whole and reads all of its source, and a draw of a few vertices as writing
+    /// all the rows of its viewport, as before: a game that keeps both eyes in one buffer and
+    /// sends them to the screen's memory with one transfer then has all of both drawn
+    /// (VideoCore::FrameLiveness). Looked at with every transfer and draw; what was learned
+    /// of the work before is learned anew within a second.
+    LegacyWholeTransfers = 2,
+    /// The look at which work is seen writes to the log, once each time this is set, what the
+    /// last frame was made of: each kind of work once, whether it is needed, for which rows,
+    /// and the step that reads what it makes (VideoCore::FrameLiveness::Explain).
+    ExplainUnseenWork = 4,
+    /// For the look at which work is seen, a draw whose texture coordinates run past the
+    /// texture's edge by more than a row reads all of that texture, whichever of its rows are
+    /// needed, as before: a blur that takes rows a row and a half up and down from each one
+    /// then makes all of its source needed, both eyes' parts of a buffer that holds both
+    /// (VideoCore::FrameLiveness). Looked at with every draw.
+    LegacyRowsInsideTexture = 8,
 };
 
 /// A hold-up of the emulation asked for through `debug.azahar.stall`, as

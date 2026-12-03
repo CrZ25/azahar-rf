@@ -5901,6 +5901,10 @@ bool PicaCore::TextureRowsOfDraw(bool is_indexed, VideoCore::DrawTextureRows& ro
     if (!(span >= 1.f)) {
         return false;
     }
+    // (All vertices are in front of the viewer, so what is drawn lies between them)
+    rows.span_known = true;
+    rows.bottom = row[lowest];
+    rows.top = row[highest];
 
     // The line through the lowest and the highest vertex has to pass through all the
     // others, to within a small part of a texel of the largest texture there is
@@ -5919,7 +5923,7 @@ bool PicaCore::TextureRowsOfDraw(bool is_indexed, VideoCore::DrawTextureRows& ro
         rows.offset[set] = offset;
         any = any || on_the_line;
     }
-    return any;
+    return any || rows.span_known;
 }
 
 bool PicaCore::PixelCopyOfDraw(bool is_indexed, VideoCore::DrawPixelCopy& copy) {

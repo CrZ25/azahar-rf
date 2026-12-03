@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <unordered_map>
 #include <utility>
@@ -120,6 +121,16 @@ public:
     void Clear() {
         ranges.clear();
         gaps.clear();
+    }
+    /// Each piece in turn, those of which only gaps are left among them
+    template <typename Function>
+    void ForEach(Function&& function) const {
+        for (const MemoryRange& range : ranges) {
+            function(range);
+        }
+        for (const Gaps& piece : gaps) {
+            function(piece.range);
+        }
     }
     bool operator==(const MemoryRanges&) const = default;
 
@@ -263,7 +274,20 @@ private:
         f32 offset{};
         u32 row_bytes{};
         u32 rows{};
+        /// Mapped: what is taken past the texture's edge: the row at the edge or none, the
+        /// rows from the other end on, or the rows back from that edge
+        enum class Edge : u8 { Stops, Repeats, Mirrors };
+        Edge edge{Edge::Stops};
         bool operator==(const Link&) const = default;
+
+        /// Mapped: whether rows first to last of the target take from past the texture's edge
+        /// by more than a filter does
+        bool PastEdge(u32 first, u32 last) const {
+            const f32 one_end = scale * static_cast<f32>(first) + offset;
+            const f32 other_end = scale * static_cast<f32>(last) + offset;
+            return std::min(one_end, other_end) < -1.f ||
+                   std::max(one_end, other_end) > static_cast<f32>(rows) + 1.f;
+        }
     };
 
     /// A piece of work
@@ -385,6 +409,14 @@ private:
     /// The rows of its target a draw has to produce for what is read after it. False if
     /// none.
     static bool NeededRows(const Step& step, const MemoryRanges& live, u32& first, u32& last);
+    /// The same for a display transfer that is followed by rows: the rows of what it puts out
+    /// that lie in a place on display or are read after it; all of them for an image where
+    /// `images` asks what goes into an image at all. False if none.
+    bool TransferRows(const Step& step, const MemoryRanges& live, bool images, u32& first,
+                      u32& last) const;
+    /// Whether display transfers, and draws of a few vertices, are followed by the rows they
+    /// reach (see ShouldAllowTransfer)
+    static bool FollowsRowsOfTransfers();
     /// Adds what a draw reads to produce those rows
     static void AddReadsFor(const Step& step, u32 first, u32 last, MemoryRanges& live);
     /// The rows of its target a draw makes from stale memory, and one of the stale reads.
@@ -414,6 +446,13 @@ private:
     static bool IsCopy(const Step& step);
     /// Writes to the log what the frame that just ended was made of, see EndFrame
     void LogOutline() const;
+    /// Writes to the log, for each kind of work of the last frame once, whether the look finds
+    /// it needed, for which of its rows, and which step reads what it makes
+    void Explain() const;
+    /// Whether that was done since it was last asked for
+    bool explained = false;
+    /// Whether the log was told of a draw that takes rows of a texture from past its edge
+    bool past_edge_told = false;
     /// Whether the game drew with the stencil test on lately (see OnDraw)
     bool StencilInUse() const {
         return stencil_seen && frame - stencil_last_frame <= STENCIL_FORGOTTEN_AFTER;
