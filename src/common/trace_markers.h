@@ -591,6 +591,15 @@ enum Experiment5 : std::uint32_t {
     LegacyGappedCopies = 1073741824,
 };
 
+/// Bits of `debug.azahar.experiment6`, as those of experiment5
+enum Experiment6 : std::uint32_t {
+    /// A target of which the colour buffer was used with more rows of late and the depth
+    /// buffer never (or the other way round) is made with the rows of the target for both, as
+    /// before: the colour buffer then has an image for each shape, copied to each other
+    /// (VideoCore::RasterizerCache::GetFramebufferSurfaces). Looked at with every look-up.
+    LegacyOneSidedShape = 1,
+};
+
 /// A hold-up of the emulation asked for through `debug.azahar.stall`, as
 /// "<milliseconds>/<every so many VBlanks>": "150/180" holds it up for 150 ms every three
 /// seconds, "12/1" makes a game that runs slow all the time. For seeing how what depends on
@@ -611,6 +620,8 @@ std::uint32_t Experiments3();
 std::uint32_t Experiments4();
 /// Currently active Experiment5 flags.
 std::uint32_t Experiments5();
+/// Currently active Experiment6 flags.
+std::uint32_t Experiments6();
 /// How many times as often the emulated display refreshes, 1 to 4: `debug.azahar.vblank_mult`
 /// (VideoCore::GPU::VBlankCallback)
 std::uint32_t RefreshMultiplier();
@@ -637,6 +648,9 @@ constexpr std::uint32_t Experiments4() {
     return 0;
 }
 constexpr std::uint32_t Experiments5() {
+    return 0;
+}
+constexpr std::uint32_t Experiments6() {
     return 0;
 }
 constexpr std::uint32_t RefreshMultiplier() {

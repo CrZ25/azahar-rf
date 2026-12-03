@@ -1087,7 +1087,17 @@ FramebufferHelper<T> RasterizerCache<T>::GetFramebufferSurfaces(bool using_color
     // target is made with the most rows its buffer was used with of late, and the draw goes
     // into the part of it that is its own, as it does into any surface that holds more than
     // the target. Colour and depth go together (they have to be of one size), which is why
-    // neither does where the two differ.
+    // neither does where the two were both used with more rows and differ.
+    //
+    // Where one of the two was and the other never is used but as the target, the other is
+    // made with those rows too, and both are looked up as the surfaces made: its rows beyond
+    // the target's are memory behind its buffer, which this surface is never asked to hold
+    // anything for. (Batman: Arkham Origins Blackgate keeps both eyes in a colour buffer of
+    // 256x800 that its bloom reads as a texture of 256x1024, with a depth buffer of 256x800:
+    // two images of the colour buffer, and every half of the picture copied from one to the
+    // other twice a frame, 20 million pixels at 7x.)
+    SurfaceId tall_color_id{};
+    SurfaceId tall_depth_id{};
     if (!shadow_rendering) {
         if (using_color_fb) {
             NoteBufferShape(buffer_shapes, color_params, true);
@@ -1097,19 +1107,45 @@ FramebufferHelper<T> RasterizerCache<T>::GetFramebufferSurfaces(bool using_color
         }
         const u32 tall_color = using_color_fb ? TallerShape(buffer_shapes, color_params) : 0;
         const u32 tall_depth = using_depth_fb ? TallerShape(buffer_shapes, depth_params) : 0;
+        const auto make_tall = [this](const SurfaceParams& params, u32 rows) {
+            SurfaceParams tall = params;
+            tall.height = rows;
+            tall.UpdateParams();
+            return GetSurface(tall, ScaleMatch::Exact, false);
+        };
         if ((tall_color != 0 || tall_depth != 0) &&
             (!using_color_fb || !using_depth_fb || tall_color == tall_depth)) {
-            const auto make_tall = [this](const SurfaceParams& params, u32 rows) {
-                SurfaceParams tall = params;
-                tall.height = rows;
-                tall.UpdateParams();
-                GetSurface(tall, ScaleMatch::Exact, false);
-            };
             if (tall_color != 0) {
                 make_tall(color_params, tall_color);
             }
             if (tall_depth != 0) {
                 make_tall(depth_params, tall_depth);
+            }
+        } else if (using_color_fb && using_depth_fb && (tall_color == 0) != (tall_depth == 0) &&
+                   color_params.width == color_params.stride &&
+                   depth_params.width == depth_params.stride &&
+                   (Common::TraceMarkers::Experiments6() &
+                    Common::TraceMarkers::LegacyOneSidedShape) == 0) {
+            const u32 rows = std::max(tall_color, tall_depth);
+            // (Within the memory its buffer lies in)
+            const auto fits = [rows](const SurfaceParams& params) {
+                SurfaceParams tall = params;
+                tall.height = rows;
+                tall.UpdateParams();
+                const PAddr region_end = params.addr >= Memory::FCRAM_PADDR
+                                             ? Memory::FCRAM_N3DS_PADDR_END
+                                             : Memory::VRAM_PADDR_END;
+                return tall.end <= region_end;
+            };
+            if (rows % 8 == 0 && fits(color_params) && fits(depth_params)) {
+                tall_color_id = make_tall(color_params, rows);
+                tall_depth_id = make_tall(depth_params, rows);
+                if (!tall_color_id || !tall_depth_id ||
+                    !slot_surfaces[tall_color_id].CanSubRect(color_params) ||
+                    !slot_surfaces[tall_depth_id].CanSubRect(depth_params)) {
+                    tall_color_id = {};
+                    tall_depth_id = {};
+                }
             }
         }
     }
@@ -1120,14 +1156,22 @@ FramebufferHelper<T> RasterizerCache<T>::GetFramebufferSurfaces(bool using_color
     Common::Rectangle<u32> color_rect{};
     SurfaceId color_id{};
     u32 color_level{};
-    if (using_color_fb)
+    if (tall_color_id) {
+        color_id = tall_color_id;
+        color_rect = slot_surfaces[color_id].GetScaledSubRect(color_params);
+    } else if (using_color_fb) {
         std::tie(color_id, color_rect) = GetSurfaceSubRect(color_params, ScaleMatch::Exact, false);
+    }
 
     Common::Rectangle<u32> depth_rect{};
     SurfaceId depth_id{};
     u32 depth_level{};
-    if (using_depth_fb)
+    if (tall_depth_id) {
+        depth_id = tall_depth_id;
+        depth_rect = slot_surfaces[depth_id].GetScaledSubRect(depth_params);
+    } else if (using_depth_fb) {
         std::tie(depth_id, depth_rect) = GetSurfaceSubRect(depth_params, ScaleMatch::Exact, false);
+    }
 
     Common::Rectangle<u32> fb_rect{};
     if (color_id && depth_id) {

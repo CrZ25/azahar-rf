@@ -25,6 +25,7 @@ constexpr const char* EXPERIMENT2_PROPERTY = "debug.azahar.experiment2";
 constexpr const char* EXPERIMENT3_PROPERTY = "debug.azahar.experiment3";
 constexpr const char* EXPERIMENT4_PROPERTY = "debug.azahar.experiment4";
 constexpr const char* EXPERIMENT5_PROPERTY = "debug.azahar.experiment5";
+constexpr const char* EXPERIMENT6_PROPERTY = "debug.azahar.experiment6";
 constexpr const char* VBLANK_MULT_PROPERTY = "debug.azahar.vblank_mult";
 constexpr const char* PRESENT_ALL_PROPERTY = "debug.azahar.present_all";
 
@@ -40,6 +41,7 @@ std::atomic<std::uint32_t> experiments2{ReadExperiments(EXPERIMENT2_PROPERTY)};
 std::atomic<std::uint32_t> experiments3{ReadExperiments(EXPERIMENT3_PROPERTY)};
 std::atomic<std::uint32_t> experiments4{ReadExperiments(EXPERIMENT4_PROPERTY)};
 std::atomic<std::uint32_t> experiments5{ReadExperiments(EXPERIMENT5_PROPERTY)};
+std::atomic<std::uint32_t> experiments6{ReadExperiments(EXPERIMENT6_PROPERTY)};
 std::atomic<std::uint32_t> vblank_mult{ReadExperiments(VBLANK_MULT_PROPERTY)};
 std::atomic<std::uint32_t> present_all{ReadExperiments(PRESENT_ALL_PROPERTY)};
 
@@ -148,6 +150,10 @@ std::uint32_t Experiments5() {
     return experiments5.load(std::memory_order_relaxed);
 }
 
+std::uint32_t Experiments6() {
+    return experiments6.load(std::memory_order_relaxed);
+}
+
 std::uint32_t RefreshMultiplier() {
     return std::clamp<std::uint32_t>(vblank_mult.load(std::memory_order_relaxed), 1, 4);
 }
@@ -184,6 +190,7 @@ void RefreshSettings() {
                            Common::Diagnostics::ComparisonBits4(),
                        std::memory_order_relaxed);
     experiments5.store(ReadExperiments(EXPERIMENT5_PROPERTY), std::memory_order_relaxed);
+    experiments6.store(ReadExperiments(EXPERIMENT6_PROPERTY), std::memory_order_relaxed);
     vblank_mult.store(ReadExperiments(VBLANK_MULT_PROPERTY), std::memory_order_relaxed);
     present_all.store(ReadExperiments(PRESENT_ALL_PROPERTY), std::memory_order_relaxed);
     stall.store(ReadStall(), std::memory_order_relaxed);
