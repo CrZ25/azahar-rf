@@ -13,6 +13,7 @@
 #include "video_core/renderer_vulkan/vk_shader_util.h"
 #include "video_core/renderer_vulkan/vk_texture_runtime.h"
 
+#include "video_core/host_shaders/format_reinterpreter/vulkan_d16_to_rg8_comp.h"
 #include "video_core/host_shaders/format_reinterpreter/vulkan_d24s8_to_rgba8_comp.h"
 #include "video_core/host_shaders/format_reinterpreter/vulkan_d24s8_to_rgba8_ms_comp.h"
 #include "video_core/host_shaders/format_reinterpreter/vulkan_relayout_comp.h"
@@ -374,6 +375,10 @@ BlitHelper::BlitHelper(const Instance& instance_, Scheduler& scheduler_,
         depth_blit_bytes_pipeline = MakeDepthStencilBlitPipeline(blit_depth_stencil_bytes_frag);
     }
 
+    d16_to_rg8_comp =
+        Compile(HostShaders::VULKAN_D16_TO_RG8_COMP, vk::ShaderStageFlagBits::eCompute, device);
+    d16_to_rg8_pipeline = MakeComputePipeline(d16_to_rg8_comp, compute_pipeline_layout);
+
     if (instance.HasDebuggingToolAttached()) {
         SetObjectName(device, compute_pipeline_layout, "BlitHelper: compute_pipeline_layout");
         SetObjectName(device, compute_buffer_pipeline_layout,
@@ -448,6 +453,8 @@ BlitHelper::~BlitHelper() {
     device.destroySampler(linear_sampler);
     device.destroySampler(nearest_sampler);
     device.destroyBufferView(stencil_view);
+    device.destroyPipeline(d16_to_rg8_pipeline);
+    device.destroyShaderModule(d16_to_rg8_comp);
     for (const vk::Pipeline pipeline :
          {d24s8_to_rgba8_bytes_pipeline, depth_to_buffer_bytes_pipeline,
           relayout_depth_bytes_pipeline, depth_blit_bytes_pipeline}) {
@@ -766,6 +773,87 @@ bool BlitHelper::ConvertDS24S8ToRGBA8(Surface& source, Surface& dest,
         // Resolve the destination image if needed
         ResolveTexture(dest);
     }
+    return true;
+}
+
+bool BlitHelper::ConvertD16ToRG8(Surface& source, Surface& dest,
+                                 const VideoCore::TextureCopy& copy) {
+    if (source.sample_count > 1 || dest.sample_count > 1) {
+        return false;
+    }
+    const auto src_layout = vk::ImageLayout::eDepthStencilReadOnlyOptimal;
+
+    const auto descriptor_set = compute_provider.Commit();
+    // (An image of depth alone: its one view is the depth's)
+    update_queue.AddImageSampler(descriptor_set, 0, 0, source.ImageView(), VK_NULL_HANDLE,
+                                 src_layout);
+    update_queue.AddStorageImage(descriptor_set, 2, dest.ImageView());
+
+    const ComputeInfo info = {
+        .src_offset = Common::Vec2i{static_cast<int>(copy.src_offset.x),
+                                    static_cast<int>(copy.src_offset.y)},
+        .dst_offset = Common::Vec2i{static_cast<int>(copy.dst_offset.x),
+                                    static_cast<int>(copy.dst_offset.y)},
+        .src_extent = Common::Vec2i{static_cast<int>(copy.extent.width),
+                                    static_cast<int>(copy.extent.height)},
+        .stencil_at = Common::Vec2i{},
+    };
+
+    renderpass_cache.EndRendering();
+
+    scheduler.Record([this, descriptor_set, info, src_layout, src_aspect = source.Aspect(),
+                      src_access = source.AccessFlags(), src_stages = source.PipelineStageFlags(),
+                      src_image = source.Image(), dst_access = dest.AccessFlags(),
+                      dst_stages = dest.PipelineStageFlags(),
+                      dst_image = dest.Image()](vk::CommandBuffer cmdbuf) {
+        const auto barrier = [](vk::Image image, vk::ImageAspectFlags aspect,
+                                vk::AccessFlags from_access, vk::AccessFlags to_access,
+                                vk::ImageLayout from_layout, vk::ImageLayout to_layout) {
+            return vk::ImageMemoryBarrier{
+                .srcAccessMask = from_access,
+                .dstAccessMask = to_access,
+                .oldLayout = from_layout,
+                .newLayout = to_layout,
+                .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .image = image,
+                .subresourceRange{
+                    .aspectMask = aspect,
+                    .baseMipLevel = 0,
+                    .levelCount = VK_REMAINING_MIP_LEVELS,
+                    .baseArrayLayer = 0,
+                    .layerCount = VK_REMAINING_ARRAY_LAYERS,
+                },
+            };
+        };
+        // The destination keeps its contents: only part of it is written.
+        const std::array pre_barriers = {
+            barrier(src_image, src_aspect, src_access, vk::AccessFlagBits::eShaderRead,
+                    vk::ImageLayout::eGeneral, src_layout),
+            barrier(dst_image, vk::ImageAspectFlagBits::eColor, dst_access,
+                    vk::AccessFlagBits::eShaderWrite, vk::ImageLayout::eGeneral,
+                    vk::ImageLayout::eGeneral),
+        };
+        const std::array post_barriers = {
+            barrier(src_image, src_aspect, vk::AccessFlagBits::eShaderRead, src_access, src_layout,
+                    vk::ImageLayout::eGeneral),
+            barrier(dst_image, vk::ImageAspectFlagBits::eColor, vk::AccessFlagBits::eShaderWrite,
+                    dst_access, vk::ImageLayout::eGeneral, vk::ImageLayout::eGeneral),
+        };
+        cmdbuf.pipelineBarrier(src_stages | dst_stages, vk::PipelineStageFlagBits::eComputeShader,
+                               vk::DependencyFlagBits::eByRegion, {}, {}, pre_barriers);
+
+        cmdbuf.bindDescriptorSets(vk::PipelineBindPoint::eCompute, compute_pipeline_layout, 0,
+                                  descriptor_set, {});
+        cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, d16_to_rg8_pipeline);
+        cmdbuf.pushConstants(compute_pipeline_layout, vk::ShaderStageFlagBits::eCompute, 0,
+                             sizeof(info), &info);
+        // (The host pixels of a tile are not a multiple of eight at every scale)
+        cmdbuf.dispatch((info.src_extent.x + 7) / 8, (info.src_extent.y + 7) / 8, 1);
+
+        cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader, src_stages | dst_stages,
+                               vk::DependencyFlagBits::eByRegion, {}, {}, post_barriers);
+    });
     return true;
 }
 

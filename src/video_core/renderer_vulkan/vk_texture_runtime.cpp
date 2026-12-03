@@ -639,6 +639,21 @@ bool TextureRuntime::Reinterpret(Surface& source, Surface& dest,
         return blit_helper.ConvertDS24S8ToRGBA8(source, dest, copy);
     }
 
+    if (src_format == PixelFormat::D16 && dst_format == PixelFormat::RG8 &&
+        source.sample_count == 1 && dest.sample_count == 1) {
+        // A game copies its 16-bit depth buffer into a texture and samples it as two bytes a
+        // texel, for a blur by distance or a fog. Without this the depth image was read back
+        // from the GPU, which waits for all the GPU has queued, laid out again on the CPU and
+        // loaded into the texture at the console's resolution, every time the game drew with it
+        // (Dead or Alive: Dimensions, once a frame in the scenes it tells its story in). The
+        // conversion writes the destination as a storage image, in its own format.
+        dest.MakeStorageCapable(false);
+        if (!dest.HasStorageUsage()) {
+            return false;
+        }
+        return blit_helper.ConvertD16ToRG8(source, dest, copy);
+    }
+
     LOG_WARNING(Render_Vulkan, "Unimplemented reinterpretation {}({}) -> {}({})",
                 VideoCore::PixelFormatAsString(src_format), vk::to_string(source.traits.native),
                 VideoCore::PixelFormatAsString(dst_format), vk::to_string(dest.traits.native));

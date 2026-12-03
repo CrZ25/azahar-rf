@@ -41,6 +41,11 @@ public:
 
     bool ConvertDS24S8ToRGBA8(Surface& source, Surface& dest, const VideoCore::TextureCopy& copy);
 
+    /// Writes part of a 16-bit depth image into a texture of two bytes a texel as those bytes:
+    /// the depth's high byte in the first channel, its low byte in the second. The destination
+    /// keeps what it holds elsewhere. Not for multisampled images.
+    bool ConvertD16ToRG8(Surface& source, Surface& dest, const VideoCore::TextureCopy& copy);
+
     /// Fills part of dest from source, which holds the same guest bytes with another layout
     bool Relayout(Surface& source, Surface& dest, const VideoCore::TextureRelayout& relayout);
 
@@ -135,6 +140,10 @@ private:
     vk::Pipeline depth_to_buffer_bytes_pipeline;
     vk::Pipeline relayout_depth_bytes_pipeline;
     vk::Pipeline depth_blit_bytes_pipeline;
+
+    /// A 16-bit depth image written into a texture of two bytes a texel (ConvertD16ToRG8)
+    vk::ShaderModule d16_to_rg8_comp;
+    vk::Pipeline d16_to_rg8_pipeline;
 
     /// Cache of texture filter pipelines (keyed by shader+layout+format hash)
     std::unordered_map<std::uint64_t, vk::Pipeline> filter_pipeline_cache;
