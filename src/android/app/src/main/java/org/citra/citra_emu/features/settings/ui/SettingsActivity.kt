@@ -25,6 +25,7 @@ import org.citra.citra_emu.R
 import org.citra.citra_emu.databinding.ActivitySettingsBinding
 import org.citra.citra_emu.features.settings.model.CitraSettings
 import org.citra.citra_emu.features.settings.model.SettingsViewModel
+import org.citra.citra_emu.features.settings.model.StringSetting
 import org.citra.citra_emu.features.settings.utils.SettingsFile
 import org.citra.citra_emu.utils.InsetsHelper
 import org.citra.citra_emu.utils.RefreshRateUtil
@@ -213,9 +214,23 @@ class SettingsActivity :
     fun onSettingsReset() {
         // if we are editing per-game settings, delete the per app file only
         if (editingSettings.isPerApp()) {
-            // reset to global settings, save, and exit
+            // reset to global settings, save, and exit. The game's frame-rate mod stays: it is
+            // chosen on the game's Mods screen and is no setting of this list, though it is kept
+            // in the same file. (Deleting the file here turned the mod off without a word: a
+            // game that ran at 60 with its mod was back at its own rate after a reset of its
+            // settings, with nothing on any screen to say why.)
+            val mod = if (editingSettings.hasOverride(StringSetting.FPS_MOD)) {
+                editingSettings.get(StringSetting.FPS_MOD)
+            } else {
+                ""
+            }
             editingSettings.clearAllOverrides()
-            SettingsFile.deletePerAppFile(editingSettings.gameId)
+            if (mod.isEmpty()) {
+                SettingsFile.deletePerAppFile(editingSettings.gameId)
+            } else {
+                editingSettings.setOverride(StringSetting.FPS_MOD, mod)
+                SettingsFile.saveCustomFile(editingSettings)
+            }
         } else {
             // This function deletes the main config file AND any other config files
             // that will store per-game settings and reloads from the default.
@@ -239,6 +254,11 @@ class SettingsActivity :
         // sync all settings to the new blank file(s)
         CitraSettings.activeSettings.clearAll()
         SettingsFile.loadGlobalSettings(CitraSettings.activeSettings)
+        // (And what the game the active settings are for still has of its own: its mod, or all
+        // of them where it was another game's settings that were reset)
+        CitraSettings.activeSettings.gameId?.takeIf { it.isNotEmpty() }?.let {
+            SettingsFile.loadCustomSettings(CitraSettings.activeSettings, it)
+        }
         NativeLibrary.reloadSettings()
         showToastMessage(getString(R.string.settings_reset), true)
         presenter.applyChangedSettings()
