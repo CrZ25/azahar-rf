@@ -496,6 +496,11 @@ private:
     /// all of them and exactly 0 or 1. Only looks at draws of two triangles at the most, whose
     /// vertices are shaded here to find out.
     std::optional<float> VertexDepthOfDraw(bool is_indexed);
+    /// See VideoCore::RasterizerInterface::NoteDrawStepsByTexels: the units of the draw about to
+    /// be carried out that take one texture between them at places about a texel apart. Only
+    /// looks at draws of two triangles at the most that have two units on one texture; their
+    /// vertices are shaded here to find out.
+    u32 TexelStepUnitsOfDraw(bool is_indexed);
     /// See VideoCore::RasterizerInterface::NoteDrawReadsOwnPixel: the units of the draw about to
     /// be carried out that take its colour buffer at the pixel each fragment is written to.
     /// Only looks at draws of two triangles at the most, whose vertices are shaded here to find

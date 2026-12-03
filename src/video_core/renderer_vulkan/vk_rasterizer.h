@@ -78,6 +78,7 @@ public:
     void NoteDrawReadsOwnPixel(u32 units) override {
         draw_own_pixel_units = units;
     }
+    void NoteDrawStepsByTexels(u32 units) override;
     std::pair<PAddr, PAddr> MemoryWithPartsLeftBehind() const override {
         return runtime.PartsLeftBehind();
     }

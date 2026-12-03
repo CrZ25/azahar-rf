@@ -3323,6 +3323,13 @@ void PicaCore::DrawArrays(bool is_indexed) {
     if (own_pixel_units != 0) {
         rasterizer->NoteDrawReadsOwnPixel(own_pixel_units);
     }
+    // A draw that takes one texture at places a texel apart (a tap of a blur and the next): the
+    // renderer is told which units, for what it makes of the pictures such a filter reads
+    if (accelerate_draw) {
+        if (const u32 step_units = TexelStepUnitsOfDraw(is_indexed); step_units != 0) {
+            rasterizer->NoteDrawStepsByTexels(step_units);
+        }
+    }
     // A draw that samples a render target the renderer does not hold in one piece: it is told
     // where the draw's texels lie, and fetches no more of the target than that
     VideoCore::DrawTexelBounds texel_bounds;
@@ -5736,6 +5743,119 @@ u32 PicaCore::OwnPixelUnitsOfDraw(bool is_indexed) {
         }
     }
     return units;
+}
+
+u32 PicaCore::TexelStepUnitsOfDraw(bool is_indexed) {
+    const auto& pipeline = regs.internal.pipeline;
+    const auto& texturing = regs.internal.texturing;
+    const auto& rasterizer = regs.internal.rasterizer;
+    const u32 count = pipeline.num_vertices;
+    if (pipeline.use_gs != PipelineRegs::UseGS::No || !primitive_assembler.IsEmpty() || count < 3 ||
+        count > 6) {
+        return 0;
+    }
+    // The units that take one texture between them, as a 2D image
+    const auto textures = texturing.GetTextures();
+    const auto same_texture = [&textures](u32 a, u32 b) {
+        const auto& one = textures[a];
+        const auto& other = textures[b];
+        return one.enabled && other.enabled &&
+               (a != 0 || one.config.type == TexturingRegs::TextureConfig::Texture2D) &&
+               one.config.GetPhysicalAddress() == other.config.GetPhysicalAddress() &&
+               one.config.width == other.config.width &&
+               one.config.height == other.config.height && one.format == other.format;
+    };
+    u32 units = 0;
+    for (u32 a = 0; a < textures.size(); a++) {
+        for (u32 b = a + 1; b < textures.size(); b++) {
+            if (same_texture(a, b)) {
+                units |= (1u << a) | (1u << b);
+            }
+        }
+    }
+    if (units == 0) {
+        return 0;
+    }
+
+    // Where each vertex takes each of them, in texels, all vertices at one distance: what lies
+    // between two units' places at the vertices lies between them at every pixel
+    const PAddr base_address = pipeline.vertex_attributes.GetPhysicalBaseAddress();
+    const auto& index_info = pipeline.index_array;
+    const u8* index_address_8 = memory.GpuRead(
+        base_address + index_info.offset, pipeline.num_vertices * (index_info.format != 0 ? 2 : 1));
+    if (is_indexed && index_address_8 == nullptr) {
+        return 0;
+    }
+    const u16* index_address_16 = reinterpret_cast<const u16*>(index_address_8);
+    const bool index_u16 = index_info.format != 0;
+    const VertexLoader loader(memory, pipeline);
+    ShaderUnit shader_unit;
+    ShaderEngine& engine = EngineForFewVertices();
+    std::array<std::array<std::array<f32, 2>, 6>, 3> texel{};
+    f32 first_w = 0.f;
+    for (u32 index = 0; index < count; ++index) {
+        const u32 vertex = is_indexed
+                               ? (index_u16 ? index_address_16[index] : index_address_8[index])
+                               : (index + pipeline.vertex_offset);
+        AttributeBuffer input;
+        loader.LoadVertex(base_address, index, vertex, input, input_default_attributes);
+        shader_unit.LoadInput(regs.internal.vs, input);
+        engine.Run(vs_setup, shader_unit);
+        AttributeBuffer output;
+        shader_unit.WriteOutput(regs.internal.vs, output);
+        const OutputVertex shaded{rasterizer, output};
+        const f32 w = shaded.pos.w.ToFloat32();
+        if (!(w > 0.f)) {
+            return 0;
+        }
+        if (index == 0) {
+            first_w = w;
+        } else if (std::abs(w - first_w) > 1e-5f * first_w) {
+            return 0;
+        }
+        for (u32 unit = 0; unit < textures.size(); unit++) {
+            if (((units >> unit) & 1) == 0) {
+                continue;
+            }
+            const auto& coordinate = unit == 0 ? shaded.tc0
+                                     : (unit == 1 || texturing.main_config.texture2_use_coord1 != 0)
+                                         ? shaded.tc1
+                                         : shaded.tc2;
+            texel[unit][index] = {
+                coordinate.x.ToFloat32() * static_cast<f32>(textures[unit].config.width),
+                coordinate.y.ToFloat32() * static_cast<f32>(textures[unit].config.height)};
+        }
+    }
+
+    // Two units whose places are the same distance apart at every vertex, about a texel along
+    // one way and none along the other: one tap of a filter and the next
+    constexpr f32 TOLERANCE = 1.f / 16.f;
+    constexpr f32 LEAST_STEP = 0.5f;
+    constexpr f32 MOST_STEP = 2.5f;
+    u32 stepping = 0;
+    for (u32 a = 0; a < textures.size(); a++) {
+        for (u32 b = a + 1; b < textures.size(); b++) {
+            if (!same_texture(a, b)) {
+                continue;
+            }
+            const f32 step_x = texel[b][0][0] - texel[a][0][0];
+            const f32 step_y = texel[b][0][1] - texel[a][0][1];
+            bool constant = std::isfinite(step_x) && std::isfinite(step_y);
+            for (u32 index = 1; index < count && constant; ++index) {
+                constant =
+                    std::abs(texel[b][index][0] - texel[a][index][0] - step_x) <= TOLERANCE &&
+                    std::abs(texel[b][index][1] - texel[a][index][1] - step_y) <= TOLERANCE;
+            }
+            const auto is_step = [](f32 along, f32 across) {
+                return std::abs(along) >= LEAST_STEP && std::abs(along) <= MOST_STEP &&
+                       std::abs(across) <= TOLERANCE;
+            };
+            if (constant && (is_step(step_x, step_y) || is_step(step_y, step_x))) {
+                stepping |= (1u << a) | (1u << b);
+            }
+        }
+    }
+    return stepping;
 }
 
 bool PicaCore::TexelBoundsOfDraw(bool is_indexed, VideoCore::DrawTexelBounds& bounds) {

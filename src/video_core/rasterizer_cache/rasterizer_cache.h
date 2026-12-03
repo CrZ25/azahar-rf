@@ -512,14 +512,27 @@ bool RasterizerCache<T>::AccelerateDisplayTransfer(const Pica::DisplayTransferCo
     const bool next_level = averages && config.scaling == config.ScaleXY &&
                             dst_params.addr == src_params.end &&
                             src_params.pixel_format == dst_params.pixel_format;
+    // The same goes for a small picture that a filter then steps through by its texels,
+    // wherever it lies: a blur that takes each texel and the ones beside it counts on texels
+    // as large as its steps. (The Legend of Zelda: Majora's Mask 3D marks what glows, shrinks
+    // that to 64x128 with a draw and to 32x64 with a transfer that lands 128 bytes behind its
+    // source, then blurs it four times each way with taps one texel apart and adds it over the
+    // scene. At 7x the 32x64 picture had 224x448 sharp pixels and the taps were seven of them
+    // apart: every bright thing stood beside itself as a grid of copies, stripes beside the
+    // gaps between trees and a hard-edged glare where a fairy's glow is.)
+    const bool stepped_through =
+        averages && IsTexelStepped(dst_params) &&
+        (Common::TraceMarkers::Experiments6() &
+         Common::TraceMarkers::LegacySteppedBufferDetail) == 0;
+    const bool console_detail = next_level || stepped_through;
     const TextureBlit texture_blit = {
         .src_level = src_surface.LevelOf(src_params.addr),
         .dst_level = dst_surface.LevelOf(dst_params.addr),
         .src_rect = src_rect,
         .dst_rect = dst_rect,
         .averages = averages,
-        .detail_width = next_level ? dst_params.width : 0,
-        .detail_height = next_level ? dst_params.height : 0,
+        .detail_width = console_detail ? dst_params.width : 0,
+        .detail_height = console_detail ? dst_params.height : 0,
     };
     runtime.BlitTextures(src_surface, dst_surface, texture_blit);
 
@@ -2260,6 +2273,41 @@ bool RasterizerCache<T>::ValidateByRelayout(SurfaceId surface_id, const SurfaceI
         runtime.RelayoutTextures(owner, surface, relayout);
     }
     return true;
+}
+
+template <class T>
+void RasterizerCache<T>::NoteTexelStepped(PAddr addr, u32 width, u32 height) {
+    if (width * height > MAX_TEXEL_STEPPED_PIXELS || resolution_scale_factor.IsNative()) {
+        return;
+    }
+    const auto known = std::ranges::find_if(texel_stepped_buffers, [&](const auto& buffer) {
+        return buffer.addr == addr && buffer.width == width && buffer.height == height;
+    });
+    if (known != texel_stepped_buffers.end()) {
+        known->seen = late_frame;
+        return;
+    }
+    // (In place of the one not seen for the longest, once there are this many)
+    static constexpr std::size_t MAX_BUFFERS = 16;
+    const TexelSteppedBuffer buffer{addr, width, height, late_frame};
+    if (texel_stepped_buffers.size() < MAX_BUFFERS) {
+        texel_stepped_buffers.push_back(buffer);
+    } else {
+        *std::ranges::min_element(texel_stepped_buffers, {}, &TexelSteppedBuffer::seen) = buffer;
+    }
+    LOG_INFO(HW_GPU,
+             "A filter steps through the {}x{} picture at {:08X} by its texels: what a transfer "
+             "that halves puts there is given the detail the console has there",
+             width, height, addr);
+}
+
+template <class T>
+bool RasterizerCache<T>::IsTexelStepped(const SurfaceParams& params) const {
+    return std::ranges::any_of(texel_stepped_buffers, [&](const auto& buffer) {
+        return buffer.addr == params.addr && buffer.width == params.width &&
+               buffer.height == params.height &&
+               late_frame - buffer.seen <= BUFFER_MEMORY_VBLANKS;
+    });
 }
 
 template <class T>

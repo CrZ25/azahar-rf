@@ -1875,6 +1875,17 @@ void RasterizerVulkan::NoteDrawOverwrites(bool color, bool depth, bool depth_res
     next_draw_resets_depth = depth_reset;
 }
 
+void RasterizerVulkan::NoteDrawStepsByTexels(u32 units) {
+    // The buffers such a filter reads are remembered where surfaces are made
+    const auto textures = regs.texturing.GetTextures();
+    for (u32 unit = 0; unit < textures.size(); unit++) {
+        if (((units >> unit) & 1) != 0) {
+            const auto& config = textures[unit].config;
+            res_cache.NoteTexelStepped(config.GetPhysicalAddress(), config.width, config.height);
+        }
+    }
+}
+
 bool RasterizerVulkan::WantsDepthResets(bool stencil_too) const {
     return (stencil_too || stencil_tested_frame == 0 ||
             frame_count - stencil_tested_frame > STENCIL_FORGOTTEN_AFTER) &&

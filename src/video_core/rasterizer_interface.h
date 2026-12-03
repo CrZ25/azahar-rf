@@ -134,6 +134,13 @@ public:
     /// none, after the draw.
     virtual void NoteDrawReadsOwnPixel([[maybe_unused]] u32 units) {}
 
+    /// The texture units of the draw that comes next that take one texture between them at
+    /// places about a texel apart, along one way: the taps of a filter that steps through a
+    /// picture by its texels (a blur over a small picture of the scene). Such a filter counts
+    /// on a picture with as many pixels as the game gave the texture. Told once for the draw;
+    /// nothing is said after it.
+    virtual void NoteDrawStepsByTexels([[maybe_unused]] u32 units) {}
+
     /// The guest memory, from the first address up to the second, of a render target that the
     /// renderer does not have in one piece: parts of it are still to be fetched from elsewhere,
     /// which a draw that samples the target makes it do. Both zero if there is none. A draw

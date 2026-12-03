@@ -620,6 +620,11 @@ enum Experiment6 : std::uint32_t {
     /// then makes all of its source needed, both eyes' parts of a buffer that holds both
     /// (VideoCore::FrameLiveness). Looked at with every draw.
     LegacyRowsInsideTexture = 8,
+    /// A transfer that halves a picture into a small buffer that a filter steps through by its
+    /// texels gives it the source's detail, as before: at a resolution scale a blur with taps a
+    /// texel apart then shows copies of what is bright beside it, not a glow
+    /// (VideoCore::RasterizerCache::AccelerateDisplayTransfer). Looked at with every transfer.
+    LegacySteppedBufferDetail = 16,
 };
 
 /// A hold-up of the emulation asked for through `debug.azahar.stall`, as
