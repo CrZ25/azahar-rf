@@ -7,6 +7,7 @@
 #include <memory>
 #include <vector>
 #include <fmt/format.h>
+#include "common/alignment.h"
 #include "common/file_derived.h"
 #include "common/file_util.h"
 #include "common/literals.h"
@@ -189,8 +190,17 @@ ResultStatus AppLoader_NCCH::LoadExec(std::shared_ptr<Kernel::Process>& process)
         const auto category_of_code = static_cast<Kernel::ResourceLimitCategory>(
             overlay_ncch->exheader_header.arm11_system_local_caps.resource_limit_category);
         if (category_of_code == Kernel::ResourceLimitCategory::Application) {
-            const u32 own_bss_pages =
-                (overlay_ncch->exheader_header.codeset_info.bss_size + 0xFFF) & ~0xFFF;
+            // The game's own data ends where it was linked to end: its data, then its .bss,
+            // each as long as the header says, to the end of that page. (Its pages as mapped
+            // here, the data's rounded up and then the .bss's, end a page later where both
+            // are cut short: a mod that keeps its state from the next page on, as Ocarina of
+            // Time's do, had a page of it taken for the game's, and a state saved with another
+            // mod brought that page's values along.)
+            const auto& info = overlay_ncch->exheader_header.codeset_info;
+            const u32 own_data_size =
+                std::min(Common::AlignUp(info.data.code_size + info.bss_size,
+                                         static_cast<u32>(Memory::CITRA_PAGE_SIZE)),
+                         static_cast<u32>(codeset->DataSegment().size));
             const auto segment = [](const CodeSet::Segment& s) {
                 return BootCode::Segment{s.offset, s.addr, s.size};
             };
@@ -203,11 +213,7 @@ ResultStatus AppLoader_NCCH::LoadExec(std::shared_ptr<Kernel::Process>& process)
             BootCode::Keep(program_id,
                            {segment(codeset->CodeSegment()), segment(codeset->RODataSegment()),
                             segment(codeset->DataSegment())},
-                           code, std::move(cartridge_code),
-                           overlay_ncch->exheader_header.codeset_info.data.num_max_pages *
-                                   Memory::CITRA_PAGE_SIZE +
-                               own_bss_pages,
-                           std::move(patch),
+                           code, std::move(cartridge_code), own_data_size, std::move(patch),
                            mod.ips.empty() ? std::vector<BootCode::Stretch>{}
                                            : BootCode::IpsStretches(mod.ips));
         }
