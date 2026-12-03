@@ -127,6 +127,21 @@ int main(int argc, char** argv) {
                 0xE2855001,   // add r5, r5, #1
                 0xEF000015,   // svc 0x15
                 0xEAFFFFFA}); // b .-16
+    put(0xB00, {0xE3500005,   // cmp r0, #5
+                0xEEE12A10,   // vmsr fpscr, r2
+                0xEEF13A10,   // vmrs r3, fpscr
+                0x02855001,   // addeq r5, r5, #1
+                0xEF000016,   // svc 0x16
+                0xEAFFFFF9}); // b .-20
+    put(0xB40, {0xEEE10A10,   // vmsr fpscr, r0
+                0xEEF13A10,   // vmrs r3, fpscr
+                0xEF000017,   // svc 0x17
+                0xEAFFFFFB}); // b .-12
+    put(0xB80, {0xE3500001,   // cmp r0, #1
+                0x1EE12A10,   // vmsrne fpscr, r2
+                0xEEF13A10,   // vmrs r3, fpscr
+                0xEF000018,   // svc 0x18
+                0xEAFFFFFA}); // b .-16
     put(0x600, {0xEF000037,   // svc 0x37
                 0xE3A01902,   // mov r1, #0x8000
                 0xE38114FF,   // orr r1, r1, #0xFF000000
@@ -817,6 +832,72 @@ int main(int argc, char** argv) {
         Check(s.reason == NCE_STOP_UNDEFINED && s.arg == 0x81200A76 && e.regs[15] == 0x00100A04 &&
                   e.regs[5] == 0,
               "taken where it holds, at its own address");
+    }
+
+    std::printf("writes of the floating-point status register, with and without short vectors:\n");
+    {
+        NceCore& e = host->Core(0);
+        const bool ignored = (host->Features() & NCE_FEATURE_FPSCR_LEN_IGNORED) != 0;
+        std::printf("  the host %s the short-vector fields\n", ignored ? "leaves out" : "keeps");
+        host->CatchFpscrWrite(0x00100B04, 0xEEE12A10);
+        host->CatchFpscrWrite(0x00100B40, 0xEEE10A10);
+        host->CatchFpscrWrite(0x00100B84, 0x1EE12A10);
+        Check(host->Flush(), "the three writes are named to the runner");
+        Check(host->FpscrWritesCaught() == 3, "and each has something in its place");
+        const auto begin = [&](std::uint32_t pc, std::uint32_t r0, std::uint32_t r2) {
+            e.regs[13] = 0x00200800;
+            e.cpsr = 0x10;
+            e.fpscr = 0;
+            e.regs[0] = r0;
+            e.regs[2] = r2;
+            e.regs[3] = 0xFFFFFFFF;
+            e.regs[5] = 0;
+            e.regs[15] = pc;
+        };
+        // No short vectors asked for: the write is made, and nothing else changes (twice: the
+        // stub is the same the second time)
+        for (int round = 0; round < 2; round++) {
+            begin(0x00100B00, 5, 0x03000000);
+            s = host->Run(0, 5'000'000);
+            Show(s, e);
+            Check(s.reason == NCE_STOP_SVC && s.arg == 0x16, "the write is made, the program goes on");
+            Check((e.regs[3] & 0x03370000) == 0x03000000, "the register holds what was written");
+            Check(e.regs[0] == 5 && e.regs[2] == 0x03000000 && e.regs[5] == 1,
+                  "r0, the value and the flags are kept");
+        }
+        // Short vectors asked for: the program stops in front of the write, as it was
+        begin(0x00100B00, 5, 0x03030000);
+        s = host->Run(0, 5'000'000);
+        Show(s, e);
+        Check(s.reason == NCE_STOP_VECTOR_MODE && s.arg == 0xEEE12A10 && e.regs[15] == 0x00100B04,
+              "a write that asks for short vectors stops the program in front of it");
+        Check(e.regs[0] == 5 && e.regs[2] == 0x03030000 && e.regs[5] == 0 &&
+                  (e.cpsr & 0x40000000u) != 0 && (s.fpscr & 0x03370000) == 0,
+              "registers and flags as they were, nothing written");
+        // The value in r0, which the stub also keeps its own things in
+        begin(0x00100B40, 0x01000000, 0);
+        s = host->Run(0, 5'000'000);
+        Check(s.reason == NCE_STOP_SVC && s.arg == 0x17 && e.regs[0] == 0x01000000 &&
+                  (e.regs[3] & 0x03370000) == 0x01000000,
+              "the value in r0: written and kept");
+        begin(0x00100B40, 0x00010000, 0);
+        s = host->Run(0, 5'000'000);
+        Check(s.reason == NCE_STOP_VECTOR_MODE && e.regs[15] == 0x00100B40 &&
+                  e.regs[0] == 0x00010000,
+              "the value in r0 with short vectors: stopped, r0 as it was");
+        // A write with a condition: nothing where it does not hold, whatever the value
+        begin(0x00100B80, 1, 0x00030000);
+        s = host->Run(0, 5'000'000);
+        Check(s.reason == NCE_STOP_SVC && s.arg == 0x18 && (e.regs[3] & 0x03370000) == 0,
+              "a write whose condition does not hold is none");
+        begin(0x00100B80, 2, 0x00030000);
+        s = host->Run(0, 5'000'000);
+        Check(s.reason == NCE_STOP_VECTOR_MODE && s.arg == 0x1EE12A10 && e.regs[15] == 0x00100B84,
+              "and where it holds it stops as the others");
+        std::uint32_t in_backing = 0;
+        std::memcpy(&in_backing, mem + 0xB04, 4);
+        Check(in_backing == 0xEEE12A10, "the emulator's memory still has the program's word");
+        e.fpscr = 0;
     }
 
     std::printf("unmap and run into it:\n");

@@ -1591,7 +1591,12 @@ static void patch_conditional_trap(u32 site, u32 insn) {
         unlock_map();
         return;
     }
-    u32 stub = slot->site == site && slot->stub >= next_trap ? slot->stub : 0;
+    // (the stub the site has, where it is one of these: one for a write of the status register
+    // is up there too, see patch_fpscr_write)
+    u32 stub = slot->site == site && slot->stub >= next_trap &&
+                       (slot->orig & 0x0FF000F0u) == 0x01200070u
+                   ? slot->stub
+                   : 0;
     if (!stub) {
         if (next_trap - 8u < next_stub || !in_reach(site, next_trap - 8u)) {
             unlock_map();
@@ -1607,6 +1612,80 @@ static void patch_conditional_trap(u32 site, u32 insn) {
                  (insn & 0xF0000000u) | 0x0A000000u | (((stub - (site + 8)) >> 2) & 0x00FFFFFFu),
                  stub);
     unlock_map();
+}
+
+// ---- Short vectors --------------------------------------------------------------------------
+//
+// The console's floating-point unit (VFPv2) runs an instruction on up to four registers in a row
+// where the LEN field of its status and control register says so, STRIDE registers apart: "short
+// vectors". A program switches that on with a write of the register, does its sums and switches
+// it off again. The host has no such thing: it keeps both fields at zero whatever is written to
+// them, without a word, and runs every instruction on one register. The emulator hands a
+// program in that mode to its JIT, which has short vectors, but it went by the fields as the
+// host had them: always zero. The mode was never seen, and what the program worked out with it
+// was wrong (Asphalt 3D: numbers that are none in the matrices it draws with, and a black top
+// screen).
+//
+// So the write itself is caught. The emulator names every `vmsr fpscr, Rt` in the program's code
+// (NCE_OP_FLAG_FPSCR_WRITE), and the word becomes a branch, with the instruction's condition, to
+// a stub of its own up with the trap stubs: where the value asks for no short vectors the stub
+// makes the write and goes on behind the instruction, some ten instructions in all; where it
+// does, the stub ends in a breakpoint that stands for the instruction, and the program stops in
+// front of it (NCE_STOP_VECTOR_MODE) for the JIT to run it and what follows. Code a branch does
+// not reach from (a module loaded high up) gets an undefined instruction instead, and the
+// handler does the same from the signal.
+
+/// The undefined instruction that stands for a write of the status register where no stub is
+/// within reach (udf #0xFA10; none of those the kernel keeps for itself)
+#define FPSCR_WRITE_TRAP 0xE7FFA1F0u
+#define FPSCR_STUB_SIZE 56u
+
+static int is_fpscr_write(u32 insn) {
+    // vmsr<c> fpscr, Rt
+    return (insn & 0x0FFF0FFFu) == 0x0EE10A10u && (insn >> 28) != 0xFu;
+}
+
+/// The write of the status register `insn` at `site` goes through a stub from now on, or traps.
+/// Under the map lock.
+static void patch_fpscr_write(u32 site, u32 insn) {
+    const u32 rt = (insn >> 12) & 0xFu;
+    if (!is_fpscr_write(insn) || rt == 13 || rt == 15 || site < NCE_GUEST_BOTTOM ||
+        site >= NCE_GUEST_TOP || (site & 3u) != 0) {
+        return;
+    }
+    const struct Site* const slot = site_slot(site);
+    if (!slot) {
+        return;
+    }
+    u32 stub = slot->site == site && slot->orig == insn && slot->stub >= next_trap ? slot->stub : 0;
+    if (!stub && stubs_usable && next_trap - FPSCR_STUB_SIZE >= next_stub &&
+        in_reach(site, next_trap - FPSCR_STUB_SIZE)) {
+        next_trap -= FPSCR_STUB_SIZE;
+        stub = next_trap;
+        // r0 is kept in the stub's own word meanwhile (one thread runs the programs, and a
+        // signal that finds it in a stub leaves it there), and nothing here changes the flags
+        write_code(stub + 0, 0xE58F000Cu);               // str r0, [pc, #12]      (stub + 20)
+        write_code(stub + 4, 0xE2000837u | (rt << 16));  // and r0, Rt, #0x00370000
+        write_code(stub + 8, 0xE16F0F10u);               // clz r0, r0            (32 if none)
+        write_code(stub + 12, 0xE1A002A0u);              // lsr r0, r0, #5        (1 if none)
+        write_code(stub + 16, 0xE08FF100u);              // add pc, pc, r0, lsl #2
+        write_code(stub + 20, 0);                        // (r0)
+        write_code(stub + 24, 0xEA000003u);              // b stub + 44           (short vectors)
+        write_code(stub + 28, 0xE51F0010u);              // ldr r0, [pc, #-16]    (none)
+        write_code(stub + 32, 0xEEE10A10u | (rt << 12)); // vmsr fpscr, Rt
+        write_code(stub + 36, 0xE51FF004u);              // ldr pc, [pc, #-4]
+        write_code(stub + 40, site + 4);
+        write_code(stub + 44, 0xE51F0020u);              // ldr r0, [pc, #-32]
+        write_code(stub + 48, 0xE1200070u);              // bkpt (on_signal: the instruction's)
+        write_code(stub + 52, site);
+        sys3(NR_ARM_cacheflush, stub, stub + FPSCR_STUB_SIZE, 0);
+    }
+    const u32 word =
+        stub ? (insn & 0xF0000000u) | 0x0A000000u | (((stub - (site + 8)) >> 2) & 0x00FFFFFFu)
+             : FPSCR_WRITE_TRAP;
+    if (replace_word(site, insn, word, stub)) {
+        ctl->fpscr_sites++;
+    }
 }
 
 /// From nce_svc_entry, with next to nothing of the program saved (no floating-point register is
@@ -1820,6 +1899,30 @@ static void on_signal(int sig, struct siginfo32* si, struct ucontext32* uc) {
             const struct Site* const slot = site_slot(pc);
             if (slot && slot->site == pc) {
                 arg = slot->orig;
+                if (is_fpscr_write(arg)) {
+                    // Its stub found short vectors asked for (patch_fpscr_write)
+                    reason = NCE_STOP_VECTOR_MODE;
+                }
+            }
+        } else if (sig == SIGILL && arg == FPSCR_WRITE_TRAP) {
+            // A write of the status register that no stub was in reach of: made here where it
+            // asks for no short vectors (through the frame the kernel returns from), or nothing
+            // at all where its condition does not hold
+            const struct Site* const slot = site_slot(pc);
+            struct vfp_sigframe32* const vfp = (struct vfp_sigframe32*)uc->regspace;
+            if (slot && slot->site == pc && slot->word == arg && is_fpscr_write(slot->orig)) {
+                arg = slot->orig;
+                if (!condition_holds(arg >> 28, uc->mc.cpsr)) {
+                    uc->mc.r[15] = pc + 4;
+                    return;
+                }
+                const u32 value = uc->mc.r[(arg >> 12) & 0xFu];
+                if ((value & NCE_FPSCR_VECTOR_BITS) == 0 && vfp->magic == VFP_MAGIC) {
+                    vfp->fpscr = value;
+                    uc->mc.r[15] = pc + 4;
+                    return;
+                }
+                reason = NCE_STOP_VECTOR_MODE;
             }
         } else if (sig == SIGTRAP && (arg & 0x0FF000F0u) == 0x01200070u && (arg >> 28) < 0xEu) {
             // A breakpoint with a condition: a branch with it from now on, and nothing at all
@@ -2021,6 +2124,12 @@ static int apply_op(const struct NceOp* op) {
         // The emulator found an instruction this host only runs by way of its kernel, and what
         // does the same here (in `length` the word that is there, in `backing_offset` the one to
         // run in its place)
+        if (op->flags & NCE_OP_FLAG_FPSCR_WRITE) {
+            // (a write of the floating-point status register: what stands in its place is
+            // chosen here)
+            patch_fpscr_write(address, length);
+            return 0;
+        }
         if (replace_word(address, length, op->backing_offset, 0)) {
             ctl->words_replaced++;
         }

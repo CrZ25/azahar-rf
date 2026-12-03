@@ -155,6 +155,13 @@ public:
     std::uint32_t WordsReplaced() const {
         return control->words_replaced;
     }
+    /// The instruction word `was` at `address` is a write of the floating-point status and
+    /// control register: from now on it stops the program in front of it where it asks for
+    /// short vectors (NCE_STOP_VECTOR_MODE), which the host would leave out without a word
+    void CatchFpscrWrite(std::uint32_t address, std::uint32_t was);
+    std::uint32_t FpscrWritesCaught() const {
+        return control->fpscr_sites;
+    }
 
     /// Hands the runner the changes kept so far and waits until they are in place. False if the
     /// runner is gone or refused one.

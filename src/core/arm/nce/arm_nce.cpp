@@ -92,7 +92,13 @@ constexpr u32 HANDLE_CURRENT_THREAD = 0xFFFF8000;
 
 /// The floating-point status register asks for short vectors, which the host does not have
 constexpr bool VectorMode(u32 fpscr) {
-    return (fpscr & 0x00370000u) != 0;
+    return (fpscr & NCE_FPSCR_VECTOR_BITS) != 0;
+}
+
+/// A write of that register from a core register (`vmsr<c> fpscr, Rt`), the one way a program
+/// has to ask for them
+constexpr bool IsFpscrWrite(u32 word) {
+    return (word & 0x0FFF0FFFu) == 0x0EE10A10u && (word >> 28) != 0xFu;
 }
 
 /// The host's generic timer, for the times a profiling build reports. Not read for every run:
@@ -255,6 +261,7 @@ void ARM_Native::InvalidateProcessCode() {
         return;
     }
     u32 replaced = 0;
+    const u32 fpscr_writes_before = fpscr_writes_found;
     for (const auto& [base, vma] : process->vm_manager.vma_map) {
         if (vma.type == Kernel::VMAType::BackingMemory &&
             (static_cast<u8>(vma.permissions) & static_cast<u8>(Kernel::VMAPermission::Execute))) {
@@ -264,8 +271,10 @@ void ARM_Native::InvalidateProcessCode() {
     }
     LOG_INFO(Core_ARM11,
              "Native code execution, core {}: {} instructions in the program's code that the "
-             "host's kernel would run in the processor's stead are replaced by their like",
-             GetID(), replaced);
+             "host's kernel would run in the processor's stead are replaced by their like, and {} "
+             "writes of the floating-point status register are looked at for short vectors, which "
+             "the JIT runs",
+             GetID(), replaced, fpscr_writes_found - fpscr_writes_before);
 }
 
 namespace {
@@ -542,12 +551,22 @@ u32 ARM_Native::ReplaceSlowInstructions(u32 start, u32 size) {
         for (u32 offset = 0; offset < PAGE; offset += 4) {
             u32 word;
             std::memcpy(&word, data + offset, sizeof(word));
+            const u32 rt = (word >> 12) & 0xFu;
+            const u32 address = static_cast<u32>(page) + offset;
+            if (IsFpscrWrite(word)) {
+                // A write of the floating-point status and control register: the host makes it,
+                // but leaves out what asks for short vectors, and nothing says so. The runner
+                // has it stop the program in front of the write where it asks for them.
+                if (rt != 13 && rt != 15 && !is_constant(address)) {
+                    session.GetHost().CatchFpscrWrite(address, word);
+                    fpscr_writes_found++;
+                }
+                continue;
+            }
             if ((word >> 16) != 0xEE07u) {
                 continue;
             }
             const u32 replacement = SlowInstructionReplacement(word);
-            const u32 rt = (word >> 12) & 0xFu;
-            const u32 address = static_cast<u32>(page) + offset;
             if (replacement == 0 || rt == 13 || rt == 15 || is_constant(address)) {
                 continue;
             }
@@ -706,6 +725,16 @@ void ARM_Native::Run() {
             came_before = 1;
             counts.preempts++;
             break;
+        case NCE_STOP_VECTOR_MODE:
+            // The program is about to ask for short vectors, which the host leaves out: the JIT
+            // runs the write and what follows it, to the end of the slice. (The program leaves
+            // the mode again after a few instructions as a rule; the next slice then is the
+            // host's again, since the mode is looked at before each.)
+            counts.vector_stops++;
+            counts.vector_slices++;
+            RunWithJit();
+            halt.store(true, std::memory_order_relaxed);
+            break;
         case NCE_STOP_FAULT:
         case NCE_STOP_UNDEFINED: {
             came_before = 3;
@@ -840,7 +869,9 @@ void ARM_Native::ReportCounts(u64 now) {
              "Native code execution, core {}: {:.0f} runs/s, {:.0f} supervisor calls/s, {:.0f} "
              "slices ended/s, {:.0f} faults/s ({:.0f} made here; last at {:08X} by {:08X}), "
              "{:.0f} undefined/s "
-             "(last {:08X}), JIT {:.0f} single/s {:.0f} slices/s ({:.0f} short, {:.0f} vector); "
+             "(last {:08X}), JIT {:.0f} single/s {:.0f} slices/s ({:.0f} short, {:.0f} for short "
+             "vectors, {:.0f} of those from a write of the status register caught, of {} such "
+             "writes in the code); "
              "the program ran {:.1f} ms/s of {:.1f} ms/s in the runner; ms/s in this core's "
              "Run: {:.1f} in all, {:.1f} supervisor calls, {:.1f} JIT",
              GetID(), counts.runs / seconds, counts.svcs / seconds, counts.preempts / seconds,
@@ -848,7 +879,8 @@ void ARM_Native::ReportCounts(u64 now) {
              counts.last_fault_address, counts.last_fault_pc,
              counts.undefined / seconds, counts.last_undefined, counts.jit_steps / seconds,
              counts.jit_slices / seconds, counts.jit_short / seconds,
-             counts.vector_slices / seconds, counts.guest_ns / 1e6 / seconds,
+             counts.vector_slices / seconds, counts.vector_stops / seconds,
+             session.GetHost().FpscrWritesCaught(), counts.guest_ns / 1e6 / seconds,
              counts.elapsed_ns / 1e6 / seconds, counts.total_time * timed, counts.svc_time * timed,
              counts.jit_time * timed);
     LOG_INFO(Core_ARM11,

@@ -16,7 +16,7 @@ extern "C" {
 #endif
 
 #define NCE_MAGIC 0x3145434Eu // "NCE1"
-#define NCE_VERSION 18u
+#define NCE_VERSION 19u
 
 /// The descriptors the runner is started with
 #define NCE_FD_CONTROL 3
@@ -57,7 +57,9 @@ enum {
     /// An instruction the host does not run (undefined here, a breakpoint, ...). Not run.
     NCE_STOP_UNDEFINED = 4,
     /// A write to the floating-point status and control register that asks for short vectors,
-    /// which the host does not have. The instruction has not run.
+    /// which the host does not have (it keeps the fields at zero whatever is written, so the
+    /// write is caught before it is made: NCE_OP_FLAG_FPSCR_WRITE). The instruction has not
+    /// run; stop_arg is its word.
     NCE_STOP_VECTOR_MODE = 5,
 };
 
@@ -76,11 +78,20 @@ enum {
     NCE_OP_QUIT = 5,
     /// The instruction word at `address`, where it is the one in `length`, is the one in
     /// `backing_offset` in the runner's own copy of its page from now on: an instruction the
-    /// host only runs by way of its kernel, and what does the same there itself
+    /// host only runs by way of its kernel, and what does the same there itself. With
+    /// NCE_OP_FLAG_FPSCR_WRITE the word in `length` is a write of the floating-point status and
+    /// control register (`vmsr fpscr, Rt`) and the runner chooses what stands in its place: the
+    /// way to a stub of its own that makes the write where it asks for no short vectors and
+    /// stops the program in front of it where it does (NCE_STOP_VECTOR_MODE)
     NCE_OP_REPLACE = 6,
 };
 
 #define NCE_OP_FLAG_WRITABLE 1u
+#define NCE_OP_FLAG_FPSCR_WRITE 2u
+
+/// The fields of the floating-point status and control register that ask for short vectors
+/// (LEN in bits 16 to 18, STRIDE in bits 20 and 21)
+#define NCE_FPSCR_VECTOR_BITS 0x00370000u
 
 struct NceOp {
     uint32_t type;
@@ -322,7 +333,9 @@ struct NceControl {
     /// it said so): the thread, if it is at rest, sleeps in the kernel for a little less
     uint32_t nap_seq;
     uint32_t nap_us;
-    uint32_t reserved1[1];
+    /// How many writes of the floating-point status and control register the runner has put a
+    /// stub or a trap in place of (NCE_OP_FLAG_FPSCR_WRITE)
+    uint32_t fpscr_sites;
 
     struct NceHandover hand;
 

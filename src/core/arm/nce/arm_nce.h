@@ -129,8 +129,13 @@ private:
     /// The runner's count of the cycles of calls it answered, as last counted here
     u32 cycles_mark = 0;
     /// Whether the floating-point status register asks for short vectors (kept beside the
-    /// register, which is in memory the runner's processor has)
+    /// register, which is in memory the runner's processor has). The host's own register never
+    /// says so, it keeps those fields at zero: the mode begins with a write the runner caught
+    /// (NCE_STOP_VECTOR_MODE) or with a thread's saved registers, and ends when the JIT, which
+    /// runs the program meanwhile, hands back a register without it.
     bool vector_mode = false;
+    /// Writes of that register found in the program's code so far (ReplaceSlowInstructions)
+    u32 fpscr_writes_found = 0;
 
     u32 fpexc = 0;
     bool jit_owns = false;
@@ -168,7 +173,10 @@ private:
         u64 undefined = 0;
         u64 jit_steps = 0;
         u64 jit_slices = 0;
+        /// Slices the JIT ran for short vectors, and those of them that began with the program's
+        /// write of the status register caught by the runner (NCE_STOP_VECTOR_MODE)
         u64 vector_slices = 0;
+        u64 vector_stops = 0;
         /// What the runs took and how much of it was the program's, in nanoseconds, from the
         /// clock the two sides share
         double guest_ns = 0.0;

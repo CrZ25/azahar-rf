@@ -387,6 +387,10 @@ void Host::Replace(std::uint32_t address, std::uint32_t was, std::uint32_t word)
     Queue(NceOp{NCE_OP_REPLACE, address, was, word, 0});
 }
 
+void Host::CatchFpscrWrite(std::uint32_t address, std::uint32_t was) {
+    Queue(NceOp{NCE_OP_REPLACE, address, was, 0, NCE_OP_FLAG_FPSCR_WRITE});
+}
+
 void Host::Reset() {
     std::scoped_lock lock{ops_mutex};
     pending.clear();
