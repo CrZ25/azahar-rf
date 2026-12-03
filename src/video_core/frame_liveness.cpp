@@ -271,6 +271,10 @@ void FrameLiveness::UpdateActive() {
 void FrameLiveness::Forget() {
     current.clear();
     previous.clear();
+#ifdef CITRA_ENABLE_TRACE_MARKERS
+    current_left.clear();
+    previous_left.clear();
+#endif
     too_many_steps = false;
     anchor = 0;
     stretch = 0;
@@ -797,6 +801,28 @@ Vote FrameLiveness::OnDraw(DrawFacts& facts) {
     const bool renews_depth =
         facts.MayOverwriteDepth() || (facts.MayOverwriteDepthValues() && !StencilInUse());
     const bool overwrites_depth = renews_depth && facts.ViewportSpansTarget() && covers();
+#ifdef CITRA_ENABLE_TRACE_MARKERS
+    // For the log of builds that say more: why a draw that gives every pixel it covers a new
+    // depth is not taken to renew a depth buffer two targets share
+    // (Only of a draw that was taken to renew it before, by its count of vertices)
+    const u32 vertices = regs.pipeline.num_vertices;
+    const bool renewed_before = std::ranges::find(renewers, vertices) != renewers.end();
+    if (shared_depth && overwrites_depth && !renewed_before) {
+        renewers[renewers_next++ % renewers.size()] = vertices;
+    }
+    if (shared_depth && !overwrites_depth && renewed_before &&
+        facts.MayOverwriteDepthValues() && renews_told < 16) {
+        renews_told++;
+        LOG_INFO(HW_GPU,
+                 "Unseen work: a draw of {} vertices that writes depth with the test at always "
+                 "is not taken to renew the depth buffer at {:08X}: writes all of depth and "
+                 "stencil {}, stencil in use {}, viewport spans the target {}, covers its "
+                 "viewport {}",
+                 static_cast<u32>(regs.pipeline.num_vertices),
+                 regs.framebuffer.framebuffer.GetDepthBufferPhysicalAddress(),
+                 facts.MayOverwriteDepth(), StencilInUse(), facts.ViewportSpansTarget(), covers());
+    }
+#endif
     return ShouldAllowDraw(regs, replaces_target, true, rows_known ? &texture_rows : nullptr,
                            overwrites_colour, overwrites_depth)
                ? Vote::Carry
@@ -1400,6 +1426,15 @@ bool FrameLiveness::Submit(Step& step) {
         for (const MemoryRange& write : step.writes) {
             stale.Add(write);
         }
+#ifdef CITRA_ENABLE_TRACE_MARKERS
+        if (left_out_steps.size() < 64 &&
+            std::ranges::find(left_out_steps, step.key, &LeftOutStep::key) ==
+                left_out_steps.end()) {
+            left_out_steps.push_back(LeftOutStep{step.key, step.writes[0], step.kind,
+                                                 step.first_row, step.last_row, frame,
+                                                 static_cast<u32>(current.size()), {}});
+        }
+#endif
     } else {
         CarryOut(step);
     }
@@ -1411,6 +1446,9 @@ bool FrameLiveness::Submit(Step& step) {
     }
     if (current.size() < MAX_STEPS) {
         current.push_back(step);
+#ifdef CITRA_ENABLE_TRACE_MARKERS
+        current_left.push_back(leave_out);
+#endif
     } else {
         too_many_steps = true;
     }
@@ -1433,6 +1471,18 @@ void FrameLiveness::CarryOut(const Step& step) {
             stale.Remove(step.writes[1]);
         }
     };
+#ifdef CITRA_ENABLE_TRACE_MARKERS
+    // (For the log at a wrong guess: this step made what it wrote stale by what it read)
+    const auto note_made_stale = [this, &step](const MemoryRange& from) {
+        if (left_out_steps.size() < 64 &&
+            std::ranges::find(left_out_steps, step.key, &LeftOutStep::key) ==
+                left_out_steps.end()) {
+            left_out_steps.push_back(LeftOutStep{step.key, step.writes[0], step.kind,
+                                                 step.first_row, step.last_row, frame,
+                                                 static_cast<u32>(current.size()), from});
+        }
+    };
+#endif
     if (step.last_row != 0) {
         // A draw: only the rows made from stale memory come out stale
         u32 first_stale = 0;
@@ -1452,6 +1502,9 @@ void FrameLiveness::CarryOut(const Step& step) {
                     stale.Add(RowsOf(step, buffer, first_stale, last_stale));
                 }
             }
+#ifdef CITRA_ENABLE_TRACE_MARKERS
+            note_made_stale(*stale_for_rows);
+#endif
         }
         return;
     }
@@ -1467,6 +1520,9 @@ void FrameLiveness::CarryOut(const Step& step) {
         for (const MemoryRange& write : step.writes) {
             stale.Add(write);
         }
+#ifdef CITRA_ENABLE_TRACE_MARKERS
+        note_made_stale(*stale_read);
+#endif
     }
 }
 
@@ -1586,6 +1642,77 @@ void FrameLiveness::Mispredicted(const char* reader, const MemoryRange& range) {
                 "Work that was left out turned out to be needed: {} reads {:08X}-{:08X}. "
                 "Rendering everything for {} frames",
                 reader, range.start, range.end, distrust);
+#ifdef CITRA_ENABLE_TRACE_MARKERS
+    {
+        // Which work that was left out wrote there, and what the frame was made of up to here
+        static constexpr std::array<const char*, static_cast<std::size_t>(Kind::Count)> kinds{
+            "draw", "copy", "transfer", "fill", "read by the game"};
+        // (What was read, then what the steps that made that stale had read themselves)
+        boost::container::small_vector<MemoryRange, 8> asked{range};
+        std::vector<bool> told(left_out_steps.size());
+        u32 lines = 0;
+        for (std::size_t at = 0; at < asked.size() && lines < 10; at++) {
+            for (std::size_t i = 0; i < left_out_steps.size() && lines < 10; i++) {
+                const LeftOutStep& left = left_out_steps[i];
+                if (told[i] || !left.write.Overlaps(asked[at])) {
+                    continue;
+                }
+                told[i] = true;
+                lines++;
+                if (left.from.Empty()) {
+                    LOG_INFO(HW_GPU,
+                             "Unseen work: left out at {:08X}-{:08X}: a {} into {:08X}-{:08X} "
+                             "rows {}-{}, step {} of its frame, first {} frames ago (kind {:016X})",
+                             asked[at].start, asked[at].end,
+                             kinds[static_cast<std::size_t>(left.kind)], left.write.start,
+                             left.write.end, left.first_row, left.last_row, left.place,
+                             frame - left.frame, left.key);
+                } else {
+                    LOG_INFO(HW_GPU,
+                             "Unseen work: stale at {:08X}-{:08X}: a {} into {:08X}-{:08X} rows "
+                             "{}-{}, step {} of its frame, carried out over stale memory at "
+                             "{:08X}-{:08X}, first {} frames ago (kind {:016X})",
+                             asked[at].start, asked[at].end,
+                             kinds[static_cast<std::size_t>(left.kind)], left.write.start,
+                             left.write.end, left.first_row, left.last_row, left.place,
+                             left.from.start, left.from.end, frame - left.frame, left.key);
+                    if (asked.size() < asked.capacity()) {
+                        asked.push_back(left.from);
+                    }
+                }
+            }
+        }
+        // (* on display, ~ left out)
+        const auto list = [&](const char* which, const std::vector<Step>& steps,
+                              const std::vector<bool>& left) {
+            constexpr std::size_t A_LINE = 24;
+            constexpr std::size_t MOST = 240;
+            for (std::size_t from = 0; from < std::min(steps.size(), MOST); from += A_LINE) {
+                std::string text;
+                for (std::size_t i = from; i < std::min(steps.size(), from + A_LINE); i++) {
+                    const Step& step = steps[i];
+                    text += fmt::format(" #{} {}", i, kinds[static_cast<std::size_t>(step.kind)]);
+                    if (!step.writes[0].Empty()) {
+                        text += fmt::format(" {:08X}", step.writes[0].start);
+                    }
+                    if (step.last_row != 0) {
+                        text += fmt::format(" r{}-{}", step.first_row, step.last_row);
+                    }
+                    if (step.shown) {
+                        text += "*";
+                    }
+                    if (i < left.size() && left[i]) {
+                        text += "~";
+                    }
+                }
+                LOG_INFO(HW_GPU, "Unseen work: {}, {} steps:{}", which, steps.size(), text);
+            }
+        };
+        list("the frame so far", current, current_left);
+        list("the frame before", previous, previous_left);
+        left_out_steps.clear();
+    }
+#endif
     stale.Clear();
     events++;
     for (auto& [key, verdict] : verdicts) {
@@ -2171,6 +2298,10 @@ void FrameLiveness::EndFrame() {
     previous_hash = HashOf(current);
     previous.swap(current);
     current.clear();
+#ifdef CITRA_ENABLE_TRACE_MARKERS
+    previous_left.swap(current_left);
+    current_left.clear();
+#endif
     previous_too_many_steps = too_many_steps;
     too_many_steps = false;
     last_carried_out = false;

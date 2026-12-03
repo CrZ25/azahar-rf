@@ -631,6 +631,31 @@ private:
     /// result to be there already (OnDone)
     MemoryRanges stale_before;
     bool just_left_out = false;
+#ifdef CITRA_ENABLE_TRACE_MARKERS
+    /// For the log of builds that say more: the steps left out since the last wrong guess, one
+    /// of each kind, so that a wrong guess can say which of them wrote what was then read
+    struct LeftOutStep {
+        u64 key{};
+        MemoryRange write;
+        Kind kind{};
+        u32 first_row{};
+        u32 last_row{};
+        u32 frame{};
+        u32 place{};
+        /// Not left out but carried out over stale memory, which made what it wrote stale as
+        /// well: the stale memory it read
+        MemoryRange from;
+    };
+    std::vector<LeftOutStep> left_out_steps;
+    /// Whether each step of `current` and of `previous` was left out
+    std::vector<bool> current_left;
+    std::vector<bool> previous_left;
+    /// Lines written on why a draw was not taken to renew a shared depth buffer (see OnDraw),
+    /// and the counts of vertices of the draws that were taken to
+    u32 renews_told = 0;
+    std::array<u32, 8> renewers{};
+    u32 renewers_next = 0;
+#endif
     /// Framebuffers that were on display lately, and those of the eye that is not
     using Places = boost::container::small_vector<ShownPlace, 8>;
     Places shown_places;

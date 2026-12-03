@@ -30,7 +30,10 @@
 #include "core/hle/kernel/kernel.h"
 #include "core/hle/kernel/process.h"
 #include "core/hle/kernel/wait_trace.h"
+#include "core/loader/loader.h"
 #include "core/memory.h"
+#include "core/movie.h"
+#include "core/savestate.h"
 #include "input_common/main.h"
 #include "jni/emu_window/emu_window.h"
 #include "jni/id_cache.h"
@@ -177,8 +180,21 @@ void PollLoadStateRequest() {
     }
     last_slot = slot;
     if (slot > 0) {
+        // (A slot with nothing in it is not asked for: the load fails and the game stands still)
+        Core::System& system = Core::System::GetInstance();
+        u64 title_id{};
+        if (system.IsPoweredOn() &&
+            system.GetAppLoader().ReadProgramId(title_id) == Loader::ResultStatus::Success) {
+            const auto states = Core::ListSaveStates(title_id, system.Movie().GetCurrentMovieID());
+            const bool there = std::ranges::any_of(
+                states, [slot](const auto& state) { return static_cast<int>(state.slot) == slot; });
+            if (!there) {
+                LOG_INFO(Frontend, "No save state in slot {}: nothing is loaded", slot);
+                return;
+            }
+        }
         LOG_INFO(Frontend, "Loading save state {} on request", slot);
-        Core::System::GetInstance().SendSignal(Core::System::Signal::Load, slot);
+        system.SendSignal(Core::System::Signal::Load, slot);
     }
 }
 
