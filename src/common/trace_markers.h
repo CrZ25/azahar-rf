@@ -116,11 +116,11 @@ enum Experiment2 : std::uint32_t {
     /// Vulkan, with shaders compiled in the background: every draw of two triangles at the
     /// most holds the render thread up until its pipeline is built, as before
     LegacySmallDrawWait = 64,
-    /// Vulkan: a pipeline put together from separately built stages is drawn with for
-    /// good; it is not built in one piece afterwards. On an Adreno 650 with Turnip the GPU
-    /// hung in two of eight runs of ninety seconds that way, so this is for looking into
-    /// that hang. Read when a pipeline is built.
-    KeepPipelinesFromParts = 128,
+    /// Vulkan: a pipeline put together from separately built stages is built again in one
+    /// piece in the background and that one drawn with from then on, and a pipeline the
+    /// driver's cache holds in one piece is taken from there, as before. Read when a pipeline
+    /// is built.
+    RebuildPipelinesInOnePiece = 128,
     /// Vulkan: a pipeline whose shaders are still being compiled is not queued for building
     /// until a later draw asks for it again, as before
     LegacyPipelineQueueing = 256,

@@ -730,13 +730,22 @@ bool GraphicsPipeline::Build(bool fail_on_compile_required, bool for_waiting_dra
     // Where the driver builds the stages of a pipeline one by one and keeps each, a pipeline
     // that is new to it is put together from such parts: of a vertex and a fragment shader
     // usually only the latter has to be compiled then, a few milliseconds against twenty
-    // and more for both. Its stages are not fitted to each other, though (the vertex
-    // shader works out everything any fragment shader might read), so right after it is
-    // built in one piece in the background, and that one is drawn with from then on. One
-    // the driver has in its cache in one piece is taken from there.
+    // and more for both. Its stages are not fitted to each other (the vertex shader works
+    // out everything any fragment shader might read), and it used to be built again in one
+    // piece in the background for that, to be drawn with from then on. That is no longer
+    // done: the driver compiled the vertex shader anew for every fragment shader it was
+    // paired with, a tenth of a second each for a skinned model's (Dead or Alive:
+    // Dimensions started with empty caches on an Adreno 650: 13 to 18 seconds of that in
+    // its first 75, most of the driver's vertex shader compiles), and the GPU's time with
+    // the pipelines in one piece was the same as with them from parts in four games (Dead or
+    // Alive 7.2 to 9.6 ms a VBlank against 7.3 to 9.0, Monster Hunter 4 Ultimate 11.6 against
+    // 11.6, Luigi's Mansion 2 13.6 against 13.6, Xenoblade Chronicles 4.4 against 4.4).
+    const bool rebuilds_whole = (Common::TraceMarkers::Experiments2() &
+                                 Common::TraceMarkers::RebuildPipelinesInOnePiece) != 0;
     bool from_parts = false;
     bool found_whole = false;
-    if (parts && !optimize && instance.IsPipelineCreationCacheControlSupported()) {
+    if (parts && !optimize && rebuilds_whole &&
+        instance.IsPipelineCreationCacheControlSupported()) {
         vk::GraphicsPipelineCreateInfo whole_info = pipeline_info;
         whole_info.flags |= vk::PipelineCreateFlagBits::eFailOnPipelineCompileRequiredEXT;
         auto whole = instance.GetDevice().createGraphicsPipelineUnique(pipeline_cache, whole_info);
@@ -988,8 +997,8 @@ bool GraphicsPipeline::Build(bool fail_on_compile_required, bool for_waiting_dra
     MarkDone();
     // (Not one with the stand-in fragment shader: it is drawn with for a few frames, and the
     // driver would take as long over that shader again for every vertex shader it meets)
-    if (from_parts && parts->optimizer && !IsStandInShader(info.state.shader_ids[1]) &&
-        !(Common::TraceMarkers::Experiments2() & Common::TraceMarkers::KeepPipelinesFromParts)) {
+    if (from_parts && rebuilds_whole && parts->optimizer &&
+        !IsStandInShader(info.state.shader_ids[1])) {
         parts->optimizer->QueueWork([this] {
             // The optimizer gives way to everything else at all times (PipelineCache)
             PlaceBuildWorker(true, 10);
