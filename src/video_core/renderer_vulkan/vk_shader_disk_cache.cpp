@@ -616,14 +616,16 @@ PipelineParts* ShaderDiskCache::Parts() {
                                                                                  : nullptr;
 }
 
-u32 ShaderDiskCache::TakeOptimizedPipelines(s64 quiet_ms) {
-    if (pipeline_parts.optimized_unsaved.load(std::memory_order_relaxed) == 0) [[likely]] {
+u32 ShaderDiskCache::TakeOptimizedPipelines(s64 quiet_ms, u32 many) {
+    const u32 unsaved = pipeline_parts.optimized_unsaved.load(std::memory_order_relaxed);
+    if (unsaved == 0) [[likely]] {
         return 0;
     }
     const s64 now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                            std::chrono::steady_clock::now().time_since_epoch())
                            .count();
-    if (now_ms - pipeline_parts.last_optimized_ms.load(std::memory_order_relaxed) < quiet_ms) {
+    if (unsaved < many &&
+        now_ms - pipeline_parts.last_optimized_ms.load(std::memory_order_relaxed) < quiet_ms) {
         return 0;
     }
     return pipeline_parts.optimized_unsaved.exchange(0, std::memory_order_relaxed);
@@ -1804,7 +1806,7 @@ bool ShaderDiskCache::InitPLCache(const std::atomic_bool& stop_loading,
         // Those read so far may be on the workers' lists already
         parent.pipeline_workers.WaitForRequests();
         parent.urgent_pipeline_workers.WaitForRequests();
-        parent.pipeline_optimizer.WaitForRequests();
+        parent.EndOptimizerWork();
         graphics_pipelines.clear();
         loaded_cached_pipelines.clear();
     };

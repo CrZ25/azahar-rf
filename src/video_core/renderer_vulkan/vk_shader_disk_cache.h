@@ -414,8 +414,9 @@ private:
 
 public:
     /// Pipelines built in one piece in the background since the driver's cache was stored,
-    /// if the last of them is `quiet_ms` back or more; none otherwise. Counted anew after.
-    u32 TakeOptimizedPipelines(s64 quiet_ms);
+    /// if the last of them is `quiet_ms` back or more, or there are `many` of them; none
+    /// otherwise. Counted anew after.
+    u32 TakeOptimizedPipelines(s64 quiet_ms, u32 many);
 
 private:
     std::vector<GraphicsPipeline*> loaded_cached_pipelines;

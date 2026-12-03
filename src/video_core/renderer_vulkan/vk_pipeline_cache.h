@@ -191,6 +191,11 @@ private:
     /// the next session.
     void SaveDriverPipelineDiskCacheWhenDue();
 
+    /// Where pipelines go away (a save state is loaded, the game ends, another title's caches
+    /// are taken): what the optimizer has not begun is taken off its list, and the pipeline it
+    /// is at is waited for. Called after the pipeline workers are done, which add to that list.
+    void EndOptimizerWork();
+
     /// Loads the shader disk cache
     void LoadDiskCache(const std::atomic_bool& stop_loading = std::atomic_bool{false},
                        const VideoCore::DiskResourceLoadCallback& callback = {});

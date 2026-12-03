@@ -271,6 +271,8 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
         setpriority(PRIO_PROCESS, static_cast<id_t>(gettid()), 10);
 #endif
     });
+    // (Done before anything is taken off its list again: EndOptimizerWork)
+    pipeline_optimizer.WaitForRequests();
     profile = Pica::Shader::Profile{
         .enable_accurate_mul = false,
         .has_separable_shaders = true,
@@ -428,9 +430,27 @@ void PipelineCache::BuildLayout() {
 PipelineCache::~PipelineCache() {
     pipeline_workers.WaitForRequests();
     urgent_pipeline_workers.WaitForRequests();
-    pipeline_optimizer.WaitForRequests();
+    EndOptimizerWork();
     shader_workers.WaitForRequests();
     SaveDriverPipelineDiskCache();
+}
+
+void PipelineCache::EndOptimizerWork() {
+    // The optimizer is one thread that takes a tenth of a second and more over a pipeline, and
+    // nothing depends on what it builds: a pipeline it does not come to stays as it was put
+    // together from its parts, and is built in one piece in the session that has it next (what
+    // was built is in the driver's cache, which is stored after this). Waited for to the end of
+    // its list, the load of a save state and the end of a game stood still for as long as the
+    // list was, and it is long whenever the driver's cache has few of a title's pipelines in one
+    // piece: a first session, a new driver, lists made anew (Luigi's Mansion 2 on an Adreno 650
+    // with 780 stored pipelines: 25 and 42 seconds before a save state loaded).
+    if (const std::size_t dropped = pipeline_optimizer.DropQueued()) {
+        LOG_INFO(Render_Vulkan,
+                 "{} pipelines put together from parts were still to be built in one piece: left "
+                 "as they are",
+                 dropped);
+    }
+    pipeline_optimizer.WaitForRequests();
 }
 
 void PipelineCache::LoadCache(const std::atomic_bool& stop_loading,
@@ -690,8 +710,11 @@ void PipelineCache::NoteNewPipeline() {
 
 void PipelineCache::SaveDriverPipelineDiskCacheWhenDue() {
     if (unsaved_pipelines == 0) [[likely]] {
-        // What the optimizer built since, once it has been done for a while
-        if (const u32 optimized = curr_disk_cache->TakeOptimizedPipelines(10000)) [[unlikely]] {
+        // What the optimizer built since, once it has been done for a while, or once a good
+        // number has gathered: a long list keeps it at work for a minute or two, and a session
+        // the system ends in that time, as it ends most, would leave nothing of that work
+        if (const u32 optimized = curr_disk_cache->TakeOptimizedPipelines(10000, 128))
+            [[unlikely]] {
             LOG_INFO(Render_Vulkan,
                      "Storing the driver's pipeline cache with {} pipelines built in one piece",
                      optimized);
@@ -719,7 +742,7 @@ void PipelineCache::LoadDiskCache(const std::atomic_bool& stop_loading,
     shader_workers.WaitForRequests();
     pipeline_workers.WaitForRequests();
     urgent_pipeline_workers.WaitForRequests();
-    pipeline_optimizer.WaitForRequests();
+    EndOptimizerWork();
     disk_caches.clear();
     curr_disk_cache =
         disk_caches.emplace_back(std::make_shared<ShaderDiskCache>(*this, GetProgramID()));
@@ -736,6 +759,15 @@ void PipelineCache::SwitchDiskCache(u64 title_id, const std::atomic_bool& stop_l
     if (curr_disk_cache && curr_disk_cache->GetProgramID() == title_id) {
         return;
     }
+
+    // Caches are dropped below, and with them their pipelines, which the workers may still
+    // have on their lists. What the optimizer has not begun of them is taken off its list
+    // here, before the title's own stored pipelines are read and come onto it: those stay
+    // there, and are built in one piece while the game runs.
+    shader_workers.WaitForRequests();
+    pipeline_workers.WaitForRequests();
+    urgent_pipeline_workers.WaitForRequests();
+    EndOptimizerWork();
 
     // Search for an existing manager
     size_t new_pos = 0;
@@ -758,13 +790,13 @@ void PipelineCache::SwitchDiskCache(u64 title_id, const std::atomic_bool& stop_l
         return static_cast<u32>(tid >> 32) == APPLET_TID_HIGH;
     };
 
-    // Caches are dropped below, and with them their pipelines, which the workers may still
-    // have on their lists: built in one piece after their parts, a pipeline is on the
-    // optimizer's for seconds
+    // The title's stored pipelines are put together from their parts before the game goes on
+    // (nothing is held back meanwhile, see SwitchCache). The optimizer is not waited for: it
+    // would take a tenth of a second and more over each of them, with nothing drawn until it
+    // was through its list, as often as a save state was loaded.
     shader_workers.WaitForRequests();
     pipeline_workers.WaitForRequests();
     urgent_pipeline_workers.WaitForRequests();
-    pipeline_optimizer.WaitForRequests();
 
     bool prev_applet = curr_disk_cache ? is_applet(curr_disk_cache->GetProgramID()) : false;
     bool new_applet = is_applet(disk_caches[new_pos]->GetProgramID());

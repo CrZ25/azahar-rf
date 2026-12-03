@@ -102,6 +102,21 @@ public:
         });
     }
 
+    /// Takes off the list what no worker has begun, and returns how many pieces of work that
+    /// were: for work that nothing depends on, when what it was to be done for goes away. What
+    /// a worker is at is not touched (WaitForRequests waits for that, and no longer for these).
+    std::size_t DropQueued() {
+        std::size_t dropped = 0;
+        {
+            std::unique_lock lock{queue_mutex};
+            dropped = requests.size();
+            requests = {};
+            work_done += dropped;
+        }
+        wait_condition.notify_all();
+        return dropped;
+    }
+
     const std::size_t NumWorkers() const noexcept {
         return threads.size();
     }
