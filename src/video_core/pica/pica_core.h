@@ -414,6 +414,14 @@ private:
     using UniformSet = std::array<u64, 2>;
     const UniformSet& FloatUniformsRead();
     std::vector<std::pair<u64, UniformSet>> uniforms_read;
+    /// The int uniforms the vertex shader's program counts a loop by as its bool uniforms have
+    /// it run, a bit for each of the four: the others change nothing of what it puts out, and
+    /// hold what an earlier draw left there (The Legend of Zelda: A Link Between Worlds leaves
+    /// one at 2 after its bottom screen and at 1 after its scene, and runs no loop by it at
+    /// the start of either eye's image). Kept beside `uniforms_read`, place for place.
+    u32 IntUniformsRead();
+    std::vector<u8> int_uniforms_read;
+    u8 last_int_uniforms_read{0xF};
     /// The float uniforms that can make a difference to what the vertex shader puts out as
     /// it is set up now: those a value it puts out depends on, or a branch it takes. Narrower
     /// than what it reads: a program made to serve many kinds of draw reads uniforms whose

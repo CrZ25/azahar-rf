@@ -42,6 +42,23 @@ namespace VideoCore {
  * frame has shown the two runs to be alike and in every frame from then on; the second run's
  * backdrop is known by having the registers of the first.
  *
+ * A game need not begin an eye with a clear at all. Captain Toad: Treasure Tracker begins each
+ * with a backdrop of two meshes that cover the viewport between them, New Super Mario Bros. 2
+ * in its levels with a clear of the depth alone, and both go on to draw over all of the picture.
+ * So a run is also followed from the first draw to a target after an image was taken out of
+ * it, once the game has been seen to do this within a frame: draw to a target, have its image
+ * taken to a buffer of the left eye, draw to it again through the same viewport, have it taken
+ * to a buffer of the right eye. Such a second run is compared like any other. Why it leaves the
+ * target as it finds it, with nothing cleared: it is one buffer for both eyes, and what one eye
+ * left in it is nothing the other could use (with the 3D effect on it is the other eye's
+ * picture), so a game draws all of an eye's image anew, and what the same draws make of that
+ * is the same image. Captain Toad shows the second image on the bottom screen as well: a copy
+ * takes it to a texture right after its last draw, before the transfer to the right eye's
+ * buffer. A copy that reads the target after the second run's last draw finds the first run's
+ * image there, which is the same; one that came before a draw of the run would not, so a
+ * second run with such a copy is not taken for a repetition. (Captain Toad: 305 of its 693
+ * draws a frame are the second eye's; New Super Mario Bros. 2: 30 of 91.)
+ *
  * Runs that begin with a fill and not with a clear that is drawn, and that draw to several
  * targets, are those of RepeatedRunRule.
  *
@@ -82,6 +99,10 @@ private:
     /// 230 draws are the left eye's bit for bit.)
     static constexpr float MAX_SAME_SHIFT = 1e-6f;
     static constexpr std::size_t MAX_SAMPLED = 256;
+    /// Frames for which runs with no clear are followed after a frame showed the game to draw
+    /// a target twice, once for each eye
+    static constexpr u32 TWICE_FOLLOWED_FOR = 128;
+    static constexpr u32 NO_COPY = ~0u;
 
     bool LeavesOut(DrawFacts& facts);
     /// For the log: which registers the draw has differently from the one at its place in the
@@ -99,6 +120,35 @@ private:
     std::vector<DrawRecord> first;
     /// Whether the first run began with a backdrop mesh and not a clear of a few vertices
     bool first_is_mesh{};
+    /// Whether it began with no clear at all: with the first draw to the target after an image
+    /// was taken out of it
+    bool first_unclear{};
+    /// Where it began with a clear of a few vertices that is not lit: the hash over the
+    /// registers a clear goes by (0: none), for a second run whose clear has other registers
+    /// of the vertex shader and puts out the same
+    u64 first_clear_state{};
+    /// The target and viewport the game was seen to draw twice within a frame, once for each
+    /// eye, and the frame until which runs to it are followed without a clear
+    PAddr twice_target{};
+    PAddr twice_target_end{};
+    std::array<u32, 3> twice_viewport{};
+    u32 twice_until{};
+    /// Whether an image was taken out of that target since the last draw to it
+    bool taken_out{true};
+    /// Watching for such a game: the target and viewport of the draw before a transfer to a
+    /// buffer of the left eye, and whether they were drawn to again after it
+    PAddr watched{};
+    PAddr watched_end{};
+    std::array<u32, 3> watched_viewport{};
+    bool watched_went_left{};
+    bool watched_again{};
+    /// The target and viewport of the draw before
+    PAddr last_color{};
+    PAddr last_color_end{};
+    std::array<u32, 3> last_viewport{};
+    /// The place in the second run at which a copy took the image elsewhere than to a buffer of
+    /// an eye (NO_COPY: none did)
+    u32 copied_at{NO_COPY};
     /// With ExplainScenePasses: the registers each draw of the first run went by, to say which
     /// of them a draw of the second run has differently
     std::vector<std::vector<u32>> first_registers;

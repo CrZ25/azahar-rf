@@ -52,10 +52,28 @@ bool RepeatedEyeRule::LeavesOut(DrawFacts& facts) {
     const auto& array = regs.reg_array;
     const std::array<u32, 3> draw_viewport{array[0x41], array[0x43], array[0x68]};
     const bool to_target = color == target && draw_viewport == viewport;
+    // Runs with no clear (see the class): what is watched for, and whether this is the first
+    // draw after an image was taken out of the target the game draws twice
+    last_color = color;
+    last_color_end = color + framebuffer.GetWidth() * framebuffer.GetHeight() *
+                                 Pica::FramebufferRegs::BytesPerColorPixel(framebuffer.color_format);
+    last_viewport = draw_viewport;
+    if (watched_went_left && color == watched && draw_viewport == watched_viewport) {
+        watched_again = true;
+    }
+    const bool to_twice = color != 0 && color == twice_target && frame_number < twice_until;
+    // (A run to another target that is on record ends with this draw: a shadow map drawn
+    // before the eye's image, from a clear of its own)
+    const bool free_to_begin = phase == Phase::Idle || (phase == Phase::First && !to_target);
+    const bool begins_unclear =
+        free_to_begin && to_twice && draw_viewport == twice_viewport && taken_out;
+    if (to_twice) {
+        taken_out = false;
+    }
     // Nothing is followed and this draw is no clear by its registers: nothing to do. (Whether
     // its triangles cover the viewport is asked only then, which may shade them.)
     const bool may_clear = facts.MayOverwriteColour() && facts.MayOverwriteDepth();
-    if (phase == Phase::Idle && !may_clear) {
+    if (phase == Phase::Idle && !may_clear && !begins_unclear) {
         return false;
     }
     bool clears = may_clear && color != 0 && facts.CoversViewportExactly();
@@ -85,11 +103,13 @@ bool RepeatedEyeRule::LeavesOut(DrawFacts& facts) {
     }
 
     if (phase == Phase::Closed) {
-        if (clears && to_target) {
+        // (A run that began with no clear is begun again by any draw to its target)
+        if ((clears || first_unclear) && to_target) {
             phase = Phase::Second;
             at = 0;
             left_out_now = 0;
             repeats = true;
+            copied_at = NO_COPY;
             leaving_out = frames_alike >= FRAMES_ALIKE && alike_target == target &&
                           (Common::TraceMarkers::Experiments3() &
                            Common::TraceMarkers::KeepRepeatedPass) == 0;
@@ -102,6 +122,19 @@ bool RepeatedEyeRule::LeavesOut(DrawFacts& facts) {
 
     if (phase == Phase::Second) {
         if (to_target) {
+            if (copied_at != NO_COPY && repeats) {
+                // A copy read the target before this draw of the run: what it would have found
+                // there was not yet the image the first run made
+                if (explained < 2) {
+                    explained++;
+                    LOG_INFO(HW_GPU,
+                             "Second run at {:08X}: a copy read the target before draw {} of {}: "
+                             "no repetition that can be left out",
+                             target, at, first.size());
+                }
+                repeats = false;
+                leaving_out = false;
+            }
             const bool known = at < first.size();
             const bool same_state = repeats && known && first[at].state == facts.StateHash(false);
             UniformDifference uniforms;
@@ -118,11 +151,24 @@ bool RepeatedEyeRule::LeavesOut(DrawFacts& facts) {
                     same_output = facts.OutputHash(output) && output == first[at].output;
                 }
             }
+            // The clear a run begins with, a few vertices that are not lit: what its vertex
+            // shader puts out and what its fragments go by say all there is to it, whatever
+            // else the shader's registers hold. (The Legend of Zelda: A Link Between Worlds,
+            // indoors: an int uniform of the shader, by which the clear's program counts no
+            // loop, holds 2 before the first run, left by the bottom screen's last draw, and 1
+            // before the second, left by the scene's.)
+            bool same_clear = false;
+            if (repeats && known && !same_state && at == 0 && clears && !mesh_clears &&
+                first_clear_state != 0 && first[0].has_output && regs.lighting.disable &&
+                first_clear_state == facts.StateHash(true)) {
+                u64 output = 0;
+                same_clear = facts.OutputHash(output) && output == first[0].output;
+            }
             // Uniforms that differ by less than can show count as the same (MAX_SAME_SHIFT)
             const bool within_reach =
                 uniforms.differing != 0 && uniforms.largest_shift <= MAX_SAME_SHIFT;
             const u32 differing = same_output || within_reach ? 0 : uniforms.differing;
-            const bool same = same_state && differing == 0;
+            const bool same = (same_state && differing == 0) || same_clear;
             if (!same) {
                 const u32 lines = (Common::TraceMarkers::Experiments3() &
                                    Common::TraceMarkers::ExplainScenePasses) != 0
@@ -185,7 +231,9 @@ bool RepeatedEyeRule::LeavesOut(DrawFacts& facts) {
             }
         }
     };
-    if (clears) {
+    // (A clear within a run that began with none is one more draw of that run)
+    const bool within_unclear = phase == Phase::First && first_unclear && to_target;
+    if ((clears && !within_unclear) || begins_unclear) {
         // A run begins
         phase = Phase::First;
         target = color;
@@ -196,6 +244,9 @@ bool RepeatedEyeRule::LeavesOut(DrawFacts& facts) {
         first.clear();
         first_registers.clear();
         first_is_mesh = mesh_clears;
+        first_unclear = !clears;
+        first_clear_state =
+            clears && !mesh_clears && regs.lighting.disable ? facts.StateHash(true) : 0;
         sampled.clear();
         too_many_sampled = false;
         // (What the clear puts out is kept: see where the second run is compared)
@@ -213,6 +264,34 @@ bool RepeatedEyeRule::LeavesOut(DrawFacts& facts) {
 }
 
 Vote RepeatedEyeRule::OnTransfer(const TransferFacts& facts) {
+    // Runs with no clear (see the class): an image is taken out of the target that is drawn
+    // twice; and the watch for a game that draws one twice, once for each eye
+    if (facts.source < twice_target_end && twice_target < facts.source_end) {
+        taken_out = true;
+    }
+    if (last_color != 0 && facts.source < last_color_end && last_color < facts.source_end) {
+        if (eyes.IsLeft(facts.dest, facts.dest_end)) {
+            watched = last_color;
+            watched_end = last_color_end;
+            watched_viewport = last_viewport;
+            watched_went_left = true;
+            watched_again = false;
+        } else if (watched_went_left && watched_again && last_color == watched &&
+                   last_viewport == watched_viewport &&
+                   eyes.IsRight(facts.dest, facts.dest_end)) {
+            if (frame_number >= twice_until) {
+                LOG_INFO(HW_GPU,
+                         "The game draws to {:08X} for each eye in turn: runs to it are followed "
+                         "from the first draw after its image is taken out",
+                         watched);
+            }
+            twice_target = watched;
+            twice_target_end = watched_end;
+            twice_viewport = watched_viewport;
+            twice_until = frame_number + TWICE_FOLLOWED_FOR;
+            watched_went_left = false;
+        }
+    }
     if (phase == Phase::Idle) {
         return Vote::Carry;
     }
@@ -274,6 +353,14 @@ Vote RepeatedEyeRule::OnTransfer(const TransferFacts& facts) {
         }
         break;
     case Phase::Second: {
+        if (!left_eyes && !right_eyes) {
+            // The image is taken elsewhere as well (a texture the bottom screen shows): it
+            // stays a second run if no draw of it comes after this (see the class)
+            if (copied_at == NO_COPY) {
+                copied_at = at;
+            }
+            break;
+        }
         const bool to_right_eye = dest != first_went_to && right_eyes;
         const bool whole = repeats && at == first.size();
         CITRA_FRAME_DUMP("  the second run: {} draws against {}, {}, {} left out, {}for a buffer "
@@ -289,10 +376,12 @@ Vote RepeatedEyeRule::OnTransfer(const TransferFacts& facts) {
             if (++frames_alike == FRAMES_ALIKE) {
                 LOG_INFO(HW_GPU,
                          "The game draws the image of the top screen twice at {:08X}, once for "
-                         "each eye, and the two are the same: {} draws from a clear each, every "
+                         "each eye, and the two are the same: {} draws {} each, every "
                          "one of the second run with the registers and the uniforms of the one "
                          "at its place in the first. The second run is left out from here on.",
-                         target, first.size());
+                         target, first.size(),
+                         first_unclear ? "from the first after its image was taken out"
+                                       : "from a clear");
             }
             frames_alike = std::min(frames_alike, 1u << 20);
             phase = Phase::Idle;
@@ -329,6 +418,8 @@ void RepeatedEyeRule::OnFrameEnd(const FrameFacts& facts) {
     frame_number++;
     // Runs are not paired across frames
     phase = Phase::Idle;
+    watched_went_left = false;
+    watched_again = false;
     eyes.Remember(facts.top_screen);
 }
 

@@ -1100,7 +1100,16 @@ void PicaCore::ForTwinRegisters(bool clears, Func&& func, bool light_vectors) co
     func(0x24A, 0x24B);
     func(0x251, 0x254);
     func(0x25E, 0x25F);
-    func(0x2B0, 0x2BE);
+    // The vertex shader's bool uniforms; its int uniforms as far as its program counts a loop
+    // by them (see IntUniformsRead); the rest of its configuration
+    func(0x2B0, 0x2B1);
+    const u32 ints_read = const_cast<PicaCore*>(this)->IntUniformsRead();
+    for (u32 index = 0; index < 4; index++) {
+        if (((ints_read >> index) & 1) != 0) {
+            func(0x2B1 + index, 0x2B2 + index);
+        }
+    }
+    func(0x2B5, 0x2BE);
     if (regs.internal.pipeline.use_gs != PipelineRegs::UseGS::No) {
         func(0x280, 0x28E);
     }
@@ -1222,9 +1231,11 @@ u32 TextureNibbles(TexturingRegs::TextureFormat format) {
 /// branch on a bool uniform is followed the way it goes; otherwise both ways, as a branch on what
 /// the program worked out always is. False if that did not come to an end in good time.
 bool WalkUniformsRead(std::span<const u32> code, u32 main, u32 bools, bool by_bools,
-                      std::array<u64, 2>& set, bool& indexed_read) {
+                      std::array<u64, 2>& set, bool& indexed_read, u32& ints_read) {
     set = {};
     indexed_read = false;
+    // (The int uniforms a loop that is reached counts by, a bit for each)
+    ints_read = 0;
     const u32 size = static_cast<u32>(code.size());
     std::vector<bool> seen(size);
     u64 steps = 0;
@@ -1274,6 +1285,9 @@ bool WalkUniformsRead(std::span<const u32> code, u32 main, u32 bools, bool by_bo
                             at = dest - 1;
                         }
                     }
+                    break;
+                case 0x29: // LOOP: counts by an int uniform
+                    ints_read |= 1u << ((word >> 22) & 3);
                     break;
                 case 0x2C: // JMPC
                     if (!was_seen) {
@@ -1348,9 +1362,10 @@ const PicaCore::UniformSet& PicaCore::FloatUniformsRead() {
     }
     const u64 key =
         Common::HashCombine(RunnableHash(vs_setup, main), u64{main} | (u64{bools} << 32));
-    for (const auto& [known, set] : uniforms_read) {
-        if (known == key) {
-            return set;
+    for (std::size_t i = 0; i < uniforms_read.size(); i++) {
+        if (uniforms_read[i].first == key) {
+            last_int_uniforms_read = int_uniforms_read[i];
+            return uniforms_read[i].second;
         }
     }
     // An indexed read picks from a table (the bones of a skinned model). How far into it is
@@ -1358,13 +1373,24 @@ const PicaCore::UniformSet& PicaCore::FloatUniformsRead() {
     // there: tables are not compared.
     UniformSet set{};
     bool indexed = false;
-    if (!WalkUniformsRead(vs_setup.GetProgramCode(), main, bools, true, set, indexed)) {
-        WalkUniformsRead(vs_setup.GetProgramCode(), main, bools, false, set, indexed);
+    u32 ints = 0;
+    if (!WalkUniformsRead(vs_setup.GetProgramCode(), main, bools, true, set, indexed, ints) &&
+        !WalkUniformsRead(vs_setup.GetProgramCode(), main, bools, false, set, indexed, ints)) {
+        // (Not gone through to the end: every int uniform may count a loop)
+        ints = 0xF;
     }
     if (uniforms_read.size() >= 256) {
         uniforms_read.clear();
+        int_uniforms_read.clear();
     }
+    int_uniforms_read.push_back(static_cast<u8>(ints));
+    last_int_uniforms_read = static_cast<u8>(ints);
     return uniforms_read.emplace_back(key, set).second;
+}
+
+u32 PicaCore::IntUniformsRead() {
+    FloatUniformsRead();
+    return last_int_uniforms_read;
 }
 
 namespace {
@@ -4688,8 +4714,10 @@ std::array<u64, 2> PicaCore::ProgramUniformsRead(ShaderSetup& setup, u32 main) {
     std::array<u64, 2> set{};
     bool indexed = false;
     const auto& code = setup.GetProgramCode();
-    if (!WalkUniformsRead(code, main, bools, true, set, indexed)) {
-        WalkUniformsRead(code, main, bools, false, set, indexed);
+    // (Which int uniforms its loops count by is not asked here)
+    u32 ints = 0;
+    if (!WalkUniformsRead(code, main, bools, true, set, indexed, ints)) {
+        WalkUniformsRead(code, main, bools, false, set, indexed, ints);
     }
     if (indexed) {
         // Which of a table it reads is not known here: all of them
