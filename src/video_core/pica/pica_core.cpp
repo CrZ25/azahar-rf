@@ -331,6 +331,9 @@ struct PicaCore::ListRepeat {
     bool first_view{};
     Common::Rectangle<s32> view{};
     PAddr view_color{};
+    /// What the renderer said it had not drawn when the run began (RasterizerInterface::
+    /// DrawsNotDrawn): a run during which that counts up has not left what its draws tell
+    u64 not_drawn_before{};
     std::array<std::atomic<u32>, ListRepeatEndCount> bottom_ends{};
     std::atomic<u32> bottom_repeated{};
     std::atomic<u32> bottom_draws_left_out{};
@@ -740,6 +743,7 @@ void PicaCore::ProcessCmdList(PAddr list, u32 size, bool ignore_list) [[hot]] {
         repeat.used_gs = false;
         repeat.gs_seen = false;
         repeat.kept_during = 0;
+        repeat.not_drawn_before = rasterizer->DrawsNotDrawn();
         repeat.first_view = true;
         repeat.view = {};
         repeat.view_color = 0;
@@ -860,8 +864,8 @@ void PicaCore::ProcessCmdList(PAddr list, u32 size, bool ignore_list) [[hot]] {
         record->repeatable = repeatable;
         record->keys = repeat.keys;
         record->key_parts = repeat.key_parts;
-        if (repeatable) {
-            // Every draw keyed: what the run left is known, for the lists after it
+        if (repeatable && rasterizer->DrawsNotDrawn() == repeat.not_drawn_before) {
+            // Every draw keyed, and drawn: what the run left is known, for the lists after it
             record->with_depth = repeat.with_depth;
             record->colour_addr = repeat.color;
             record->depth_addr = repeat.depth;
@@ -3500,6 +3504,17 @@ u32 PicaCore::KeepRunImage(u32 slot, u32 draws) {
     ListRepeat::Record& record = repeat.records[slot];
     if (draws < ListRepeat::MIN_KEPT_DRAWS) {
         return FewDraws;
+    }
+    // The target holds the run's picture only if every draw of it was drawn. One the renderer
+    // left out, while its pipeline or the source of its vertex shader was made in the
+    // background, is not in it, and would be missing from every frame the image is put back
+    // in, for as long as the list comes unchanged: Luigi's Mansion 2 sends the list of its
+    // touch screen unchanged on the screen a mission is chosen on, and started with shader
+    // caches that did not have its 373 draws that screen stayed black until a button was
+    // pressed (the image was kept in the third or fourth frame, of a run that had all of them
+    // left out). The run after this one is the same and is asked again.
+    if (rasterizer->DrawsNotDrawn() != repeat.not_drawn_before) {
+        return DrawLeftOut;
     }
     // Depth and stencil only where a draw wrote them: else they hold what they held before,
     // which the first draw's key has (or no draw went by)

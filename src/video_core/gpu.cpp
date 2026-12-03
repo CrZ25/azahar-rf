@@ -956,7 +956,8 @@ void GPU::ReportDecoderWaits() {
         "own colour read", "own colour outside", "texture bytes", "texture data",
         "immediate",      "jumped",         "no draws",        "assembler at end",
         "capture failed", "not followed",   "backed off",      "gs uniform input",
-        "gs busy at end", "few draws",      "no room",         "over budget"};
+        "gs busy at end", "few draws",      "no room",         "over budget",
+        "a draw left out"};
     // clang-format on
     std::string ends;
     for (std::size_t i = 0; i < end_names.size(); i++) {

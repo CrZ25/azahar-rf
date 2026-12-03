@@ -847,6 +847,8 @@ public:
         FewDraws,
         NoRoom,
         OverBudget,
+        /// Its image was not kept: the renderer left a draw of the run out (KeepRunImage)
+        DrawLeftOut,
         ListRepeatEndCount,
     };
     /// The rules that tell what a list's area held before its first draw (PriorRules): the

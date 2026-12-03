@@ -89,6 +89,9 @@ public:
         draw = std::exchange(left_out_draw, LeftOutDraw{});
         return true;
     }
+    u64 DrawsNotDrawn() const override {
+        return draws_not_drawn;
+    }
     void NoteDrawTexelBounds(const VideoCore::DrawTexelBounds* bounds) override {
         if (bounds) {
             draw_texel_bounds = *bounds;
@@ -136,6 +139,8 @@ private:
     u32 draw_own_pixel_units{};
     /// See TakeLeftOutDraw
     LeftOutDraw left_out_draw{};
+    /// See DrawsNotDrawn
+    u64 draws_not_drawn{};
     /// See NoteDrawTexelBounds: of the draw being put together, if it said
     std::optional<VideoCore::DrawTexelBounds> draw_texel_bounds;
     /// The images the draw samples, gathered by SyncTextureUnits for the render manager (which
@@ -501,15 +506,15 @@ private:
     /// vertex shader, or by the stand-in where that is in use. Without the stand-in only if the
     /// first of those pipelines is there now (OwnPipelineForCpuVertices).
     bool StandInOnCpu(u32 vertices);
+    /// Whether the pipeline of the draw being put together with the pass-through vertex shader
+    /// in the place of its own, what its triangles are drawn with when they are shaded on the
+    /// CPU, is there now. If not, its build is begun.
+    bool OwnPipelineForCpuVertices();
     /// How coarsely the draw being put together is shaded if the stand-in draws it: by the
     /// scale and the samples of its target (StandInShaderId)
     u32 StandInRateOfDraw() const;
     /// Has the parts of pipelines with the stand-in built at a rate, in the shader cache now in
     /// use: of the plain variants, and of those for shadow maps too if asked
-    /// Whether the pipeline of the draw being put together with the pass-through vertex shader
-    /// in the place of its own, what its triangles are drawn with when they are shaded on the
-    /// CPU, is there now. If not, its build is begun.
-    bool OwnPipelineForCpuVertices();
     void WarmStandIn(u32 rate, bool shadow_map_variants);
     /// Before a draw may be drawn with the stand-in: has WarmStandIn done where it is due, for
     /// the rate the draw would have

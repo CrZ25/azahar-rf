@@ -169,6 +169,15 @@ public:
         return false;
     }
 
+    /// How many draws the renderer was given so far and did not draw: left out while their
+    /// pipeline or the source of their vertex shader was made in the background, or shaded on
+    /// the CPU for that and then without a pipeline to be drawn with. While it counts up, a
+    /// target does not hold all that the draws into it tell (Pica::PicaCore keeps no result of
+    /// a command list's run in which it did).
+    virtual u64 DrawsNotDrawn() const {
+        return 0;
+    }
+
     /// Whether the two below do anything: a command list sent again unchanged then need not
     /// be drawn again (Pica::PicaCore::ProcessCmdList)
     virtual bool KeepsListResults() const {

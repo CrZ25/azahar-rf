@@ -2947,6 +2947,10 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed) {
                            Common::TraceMarkers::LegacyUndrawnTargetWrites) == 0) {
         fb_helper.SetWrittenAttachments(false, false);
     }
+    // (Taken and not drawn, and not coming back from the CPU either: the target lacks it)
+    if (!draw_recorded && succeeded) {
+        draws_not_drawn++;
+    }
 
     vertex_batch.clear();
     CITRA_FRAME_DUMP_GPU_TIME_OF_DRAW(scheduler);
