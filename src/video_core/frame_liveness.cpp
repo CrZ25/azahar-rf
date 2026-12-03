@@ -987,8 +987,20 @@ bool FrameLiveness::ShouldAllowDraw(const Pica::RegsInternal& regs, bool replace
 
     Step step;
     step.kind = Kind::Draw;
-    // What cannot be left out counts as needed, and with it all that it reads
-    step.shown = !may_leave_out;
+    // What cannot be left out is carried out, and that is all: it is needed only if what it
+    // writes is, as any draw. It used to count as on display, and with it everything it reads.
+    // A game that draws both eyes and has one thing among them given vertex by vertex had the
+    // eye nobody sees held needed by that one draw into it, which blends over the eye's
+    // picture: Castlevania: Lords of Shadow - Mirror of Fate has such a draw in its HUD in some
+    // scenes, into each eye, and where it is there none of the frame's 1,500 draws was left
+    // out (52 for 60 VBlanks a second at 5x on an Adreno 722), after a wrong guess each time it
+    // appeared ("a draw for display reads" the unseen eye's depth). Should such a draw read
+    // what was left out and something shown read what it wrote, that is caught there, as with
+    // any step carried out over stale memory (CarryOut). As before with
+    // debug.azahar.experiment6 4096.
+    step.always_carried_out = !may_leave_out;
+    step.shown = !may_leave_out && (Common::TraceMarkers::Experiments6() &
+                                    Common::TraceMarkers::LegacyForcedDrawsShown) != 0;
 
     // The rows the viewport and the scissor confine the draw to. They are counted from the
     // bottom, and the bottom row is the last one in memory.
@@ -1370,7 +1382,7 @@ bool FrameLiveness::Submit(Step& step) {
     step.is_image = step.shown || IsImage(step.kind, step.writes[0]);
 
     bool leave_out = false;
-    if (!step.shown) {
+    if (!step.shown && !step.always_carried_out) {
         const auto it = verdicts.find(step.key);
         if (it != verdicts.end()) {
             leave_out = distrust == 0 && it->second.unneeded_streak >= REQUIRED_UNNEEDED;

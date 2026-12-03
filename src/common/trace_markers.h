@@ -647,6 +647,11 @@ enum Experiment6 : std::uint32_t {
     /// own fragment shader could draw the triangles (RasterizerVulkan::StandInOnCpu). Looked
     /// at with every such draw.
     LegacyCoverWithStandInOnly = 2048,
+    /// Work nobody sees: a draw that cannot be left out (its vertices were given one at a
+    /// time and are with the rasterizer already) counts as on display, as before, and with it
+    /// everything it reads, whatever becomes of what it writes
+    /// (VideoCore::FrameLiveness::ShouldAllowDraw). Looked at with every such draw.
+    LegacyForcedDrawsShown = 4096,
 };
 
 /// A hold-up of the emulation asked for through `debug.azahar.stall`, as

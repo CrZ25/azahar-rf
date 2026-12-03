@@ -325,6 +325,11 @@ private:
         bool renews{};
         /// Its result is on display or goes to the game
         bool shown{};
+        /// Carried out whatever is found of it (a draw whose vertices are with the rasterizer
+        /// already). Whether it is needed, and with it what it reads, is found like any other
+        /// step's: where it is not, it is carried out over what was left out, and what it
+        /// writes is as stale as that.
+        bool always_carried_out{};
         /// Its result is an image, on display or not
         bool is_image{};
         bool operator==(const Step&) const = default;
