@@ -641,6 +641,12 @@ enum Experiment6 : std::uint32_t {
     /// its viewport is then no longer valid, the smaller pictures a game keeps beside each other
     /// in one buffer among them (RasterizerVulkan::Draw). Looked at with every such draw.
     LegacyUndrawnTargetWrites = 1024,
+    /// A draw that waits for its vertex stage has its vertices shaded on the CPU only where
+    /// the stand-in fragment shader is in use and knows the draw, as before: elsewhere (a GPU
+    /// that cannot shade coarsely) it is left out until its pipeline is built, although its
+    /// own fragment shader could draw the triangles (RasterizerVulkan::StandInOnCpu). Looked
+    /// at with every such draw.
+    LegacyCoverWithStandInOnly = 2048,
 };
 
 /// A hold-up of the emulation asked for through `debug.azahar.stall`, as

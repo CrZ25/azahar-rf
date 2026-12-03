@@ -17,6 +17,13 @@
 //   REAL_BRANCHES 1: what depends on the configuration is branched on, not worked out both ways
 //   SHADOW_TARGET 1: the draw renders a shadow map: what it comes to goes into the image of the
 //                 map, texel by texel, and no colour or depth is written (WRITES_DEPTH is 0)
+//   LIT           0: for draws without lighting: nothing of it is in the shader
+//   HALF          1: colours (texels, the combiner's values, the sums of lighting) are kept at
+//                 half precision, which holds a byte of a colour with room to spare
+// The last two are for the GPU's sake: how many fragments it shades at a time goes by the
+// registers a shader takes, of which a value at half precision takes half and lighting about as
+// many as everything else together (an Adreno 650 shades 4 at a time with both off, 8 with HALF
+// and 16 with HALF and without lighting; an Adreno 730 8, 12 and 24).
 
 #extension GL_ARB_separate_shader_objects : enable
 #extension GL_EXT_control_flow_attributes : enable
@@ -28,6 +35,19 @@
 #define BRANCH [[dont_flatten]]
 #else
 #define BRANCH
+#endif
+
+// (Unless whoever compiles it says otherwise: with lighting, colours at full precision)
+#ifndef LIT
+#define LIT 1
+#endif
+#ifndef HALF
+#define HALF 0
+#endif
+#if HALF
+#define MED mediump
+#else
+#define MED
 #endif
 
 layout (location = 1) in vec4 primary_color;
@@ -199,15 +219,15 @@ vec3 quaternion_rotate(vec4 q, vec3 v) {
     return v + cross(q.xyz, cross(q.xyz, v) + v * q.w) * 2.0;
 }
 
-float byteround(float x) {
+MED float byteround(MED float x) {
     return round(x * 255.0) * (1.0 / 255.0);
 }
 
-vec3 byteround(vec3 x) {
+MED vec3 byteround(MED vec3 x) {
     return round(x * 255.0) * (1.0 / 255.0);
 }
 
-vec4 byteround(vec4 x) {
+MED vec4 byteround(MED vec4 x) {
     return round(x * 255.0) * (1.0 / 255.0);
 }
 
@@ -218,13 +238,18 @@ float getLod(vec2 coord) {
 
 bool OnBorder(int unit, vec2 coord) {
     int sides = si_units[unit].y;
-    return ((sides & 1) != 0 && (coord.x < 0.0 || coord.x > 1.0)) ||
-           ((sides & 2) != 0 && (coord.y < 0.0 || coord.y > 1.0));
+    bool on = false;
+    // (Few units have a border colour: the rest pass this by)
+    BRANCH if (sides != 0) {
+        on = ((sides & 1) != 0 && (coord.x < 0.0 || coord.x > 1.0)) ||
+             ((sides & 2) != 0 && (coord.y < 0.0 || coord.y > 1.0));
+    }
+    return on;
 }
 
-vec4 Sample2D(sampler2D tex, int unit, vec2 coord) {
+MED vec4 Sample2D(sampler2D tex, int unit, vec2 coord) {
     ivec4 how = si_units[unit];
-    vec4 texel = vec4(0.0);
+    MED vec4 texel = vec4(0.0);
     BRANCH if (how.x != 0) {
         if (OnBorder(unit, coord)) {
             texel = tex_border_color[unit];
@@ -252,8 +277,8 @@ float CompareShadow(ivec2 at, ivec2 size, uint texel, uint z) {
     return (texel >> 8) <= z ? 0.0 : float(texel & 255u) * (1.0 / 255.0);
 }
 
-vec4 SampleUnit0() {
-    vec4 texel = vec4(0.0);
+MED vec4 SampleUnit0() {
+    MED vec4 texel = vec4(0.0);
     BRANCH if (si_units[0].x != 0) {
         if (OnBorder(0, texcoord0)) {
             texel = tex_border_color[0];
@@ -280,8 +305,8 @@ vec4 SampleUnit0() {
     return texel;
 }
 #elif TEX0_KIND == 2
-vec4 SampleUnit0() {
-    vec4 texel = vec4(0.0);
+MED vec4 SampleUnit0() {
+    MED vec4 texel = vec4(0.0);
     BRANCH if (si_units[0].x != 0) {
         if (OnBorder(0, texcoord0)) {
             texel = tex_border_color[0];
@@ -292,8 +317,8 @@ vec4 SampleUnit0() {
     return texel;
 }
 #else
-vec4 SampleUnit0() {
-    vec4 texel;
+MED vec4 SampleUnit0() {
+    MED vec4 texel;
     BRANCH if (si_units[0].x == 4) {
         if (OnBorder(0, texcoord0)) {
             texel = tex_border_color[0];
@@ -309,6 +334,35 @@ vec4 SampleUnit0() {
 }
 #endif
 
+// What a combiner stage can take, four floats each (see Stage): an operand is one of them for each
+// of its components, which is all the ways an operand can be picked from a value. Everything is
+// put here as soon as it is worked out and read from here, so that it is held once.
+MED float values[40];
+
+void Put(int at, MED vec4 value) {
+    values[at] = value.x;
+    values[at + 1] = value.y;
+    values[at + 2] = value.z;
+    values[at + 3] = value.w;
+}
+
+const int VALUE_PRIMARY_COLOR = 0;
+const int VALUE_PRIMARY_FRAGMENT_COLOR = 4;
+const int VALUE_SECONDARY_FRAGMENT_COLOR = 8;
+const int VALUE_TEXTURE_0 = 12;
+const int VALUE_TEXTURE_1 = 16;
+const int VALUE_TEXTURE_2 = 20;
+const int VALUE_TEXTURE_3 = 24;
+const int VALUE_BUFFER = 28;
+const int VALUE_CONSTANT = 32;
+const int VALUE_PREVIOUS = 36;
+
+MED vec4 TexelOf(int unit) {
+    int at = VALUE_TEXTURE_0 + unit * 4;
+    return vec4(values[at], values[at + 1], values[at + 2], values[at + 3]);
+}
+
+#if LIT
 // What a lighting table holds at a position: of 0 to 1 in 256 steps, or of -1 to 1 in as many
 float LightingLut(int table, float pos, bool from_zero) {
     float steps = from_zero ? 256.0 : 128.0;
@@ -343,33 +397,9 @@ float SharedLut(int which, int table, float inputs[6], bool two_sided) {
     return value;
 }
 
-// What a combiner stage can take, four floats each (see Stage): an operand is one of them for each
-// of its components, which is all the ways an operand can be picked from a value. Everything is
-// put here as soon as it is worked out and read from here, so that it is held once.
-float values[40];
-
-void Put(int at, vec4 value) {
-    values[at] = value.x;
-    values[at + 1] = value.y;
-    values[at + 2] = value.z;
-    values[at + 3] = value.w;
-}
-
-const int VALUE_PRIMARY_COLOR = 0;
-const int VALUE_PRIMARY_FRAGMENT_COLOR = 4;
-const int VALUE_SECONDARY_FRAGMENT_COLOR = 8;
-const int VALUE_TEXTURE_0 = 12;
-const int VALUE_TEXTURE_1 = 16;
-const int VALUE_TEXTURE_2 = 20;
-const int VALUE_TEXTURE_3 = 24;
-const int VALUE_BUFFER = 28;
-const int VALUE_CONSTANT = 32;
-const int VALUE_PREVIOUS = 36;
-
-vec4 TexelOf(int unit) {
-    int at = VALUE_TEXTURE_0 + unit * 4;
-    return vec4(values[at], values[at + 1], values[at + 2], values[at + 3]);
-}
+// What lighting comes to: the two colours a combiner stage can take of it
+MED vec4 primary_fragment_color = vec4(0.0);
+MED vec4 secondary_fragment_color = vec4(0.0);
 
 void Lighting() {
     int flags = si_lighting.w;
@@ -402,7 +432,7 @@ void Lighting() {
     vec3 normal = quaternion_rotate(normalized_normquat, surface_normal);
     vec3 tangent = quaternion_rotate(normalized_normquat, surface_tangent);
 
-    vec4 shadow = vec4(1.0);
+    MED vec4 shadow = vec4(1.0);
     if ((flags & LIGHTING_SHADOW) != 0) {
         shadow = TexelOf(si_shadow.x);
         if ((flags & LIGHTING_SHADOW_INVERT) != 0) {
@@ -414,8 +444,8 @@ void Lighting() {
     // What a table can be looked up by: NH, VH, NV, LN, SP, CP
     float inputs[6] = float[6](0.0, 0.0, dot(normal, normalized_view), 0.0, 0.0, 0.0);
 
-    vec4 diffuse_sum = vec4(0.0, 0.0, 0.0, 1.0);
-    vec4 specular_sum = vec4(0.0, 0.0, 0.0, 1.0);
+    MED vec4 diffuse_sum = vec4(0.0, 0.0, 0.0, 1.0);
+    MED vec4 specular_sum = vec4(0.0, 0.0, 0.0, 1.0);
     int count = si_lighting.x;
     for (int i = 0; i < count; i++) {
         int num = si_lights[i].x;
@@ -486,7 +516,7 @@ void Lighting() {
                 geo_factor = geo_factor == 0.0 ? 0.0 : min(dot_product / geo_factor, 1.0);
             }
 
-            vec3 specular_0 = vec3(0.0);
+            MED vec3 specular_0 = vec3(0.0);
             BRANCH if ((light & LIGHT_SPECULAR_0) != 0) {
                 specular_0 = light_src[num].specular_0 * SharedLut(LUT_D0, 0, inputs, two_sided);
                 if ((light & LIGHT_GEOMETRIC_0) != 0) {
@@ -494,7 +524,7 @@ void Lighting() {
                 }
             }
 
-            vec3 specular_1 = vec3(0.0);
+            MED vec3 specular_1 = vec3(0.0);
             BRANCH if ((light & LIGHT_SPECULAR_1) != 0) {
                 float refl_r = SharedLut(LUT_RR, 6, inputs, two_sided);
                 float refl_g = refl_r;
@@ -513,13 +543,13 @@ void Lighting() {
             }
 
             // The shadow darkens the light's diffuse part, not its ambient one
-            vec3 diffuse = light_src[num].diffuse * dot_product;
+            MED vec3 diffuse = light_src[num].diffuse * dot_product;
             if ((light & LIGHT_SHADOW_PRIMARY) != 0) {
                 diffuse *= shadow.rgb;
             }
             diffuse_sum.rgb += (diffuse + light_src[num].ambient) * atten;
 
-            vec3 specular = (specular_0 + specular_1) * (clamp_highlights * atten);
+            MED vec3 specular = (specular_0 + specular_1) * (clamp_highlights * atten);
             if ((light & LIGHT_SHADOW_SECONDARY) != 0) {
                 specular *= shadow.rgb;
             }
@@ -539,12 +569,13 @@ void Lighting() {
     diffuse_sum.rgb += lighting_global_ambient;
     diffuse_sum = clamp(diffuse_sum, vec4(0.0), vec4(1.0));
     specular_sum = clamp(specular_sum, vec4(0.0), vec4(1.0));
-    Put(VALUE_PRIMARY_FRAGMENT_COLOR, diffuse_sum);
-    Put(VALUE_SECONDARY_FRAGMENT_COLOR, specular_sum);
+    primary_fragment_color = diffuse_sum;
+    secondary_fragment_color = specular_sum;
 }
+#endif
 
-vec3 CombineColor(int operation, vec3 c1, vec3 c2, vec3 c3) {
-    vec3 result;
+MED vec3 CombineColor(int operation, MED vec3 c1, MED vec3 c2, MED vec3 c3) {
+    MED vec3 result;
     BRANCH if (operation < 2) {
         result = operation == 0 ? c1 : c1 * c2;
     } else BRANCH if (operation < 4) {
@@ -564,8 +595,8 @@ vec3 CombineColor(int operation, vec3 c1, vec3 c2, vec3 c3) {
     return result;
 }
 
-float CombineAlpha(int operation, float a1, float a2, float a3) {
-    float result;
+MED float CombineAlpha(int operation, MED float a1, MED float a2, MED float a3) {
+    MED float result;
     BRANCH if (operation < 2) {
         result = operation == 0 ? a1 : a1 * a2;
     } else BRANCH if (operation < 4) {
@@ -625,19 +656,35 @@ void main() {
         }
     }
 
-    vec4 value = SampleUnit0();
+    MED vec4 value;
+#if LIT
+    value = SampleUnit0();
     Put(VALUE_TEXTURE_0, value);
     value = Sample2D(tex1, 1, texcoord1);
     Put(VALUE_TEXTURE_1, value);
     value = Sample2D(tex2, 2, si_units[2].w != 0 ? texcoord1 : texcoord2);
     Put(VALUE_TEXTURE_2, value);
-    value = vec4(0.0);
-    Put(VALUE_TEXTURE_3, value);
-    Put(VALUE_PRIMARY_FRAGMENT_COLOR, value);
-    Put(VALUE_SECONDARY_FRAGMENT_COLOR, value);
     BRANCH if (si_lighting.x != 0) {
         Lighting();
     }
+    Put(VALUE_PRIMARY_FRAGMENT_COLOR, primary_fragment_color);
+    Put(VALUE_SECONDARY_FRAGMENT_COLOR, secondary_fragment_color);
+    value = vec4(0.0);
+#else
+    // (All three sampled before any is put among the values: the driver's compiler then finds
+    // room for the shader in two registers fewer, and the GPU shades a third more fragments at
+    // a time. With lighting in the shader the same order takes eleven more.)
+    MED vec4 texel_0 = SampleUnit0();
+    MED vec4 texel_1 = Sample2D(tex1, 1, texcoord1);
+    MED vec4 texel_2 = Sample2D(tex2, 2, si_units[2].w != 0 ? texcoord1 : texcoord2);
+    Put(VALUE_TEXTURE_0, texel_0);
+    Put(VALUE_TEXTURE_1, texel_1);
+    Put(VALUE_TEXTURE_2, texel_2);
+    value = vec4(0.0);
+    Put(VALUE_PRIMARY_FRAGMENT_COLOR, value);
+    Put(VALUE_SECONDARY_FRAGMENT_COLOR, value);
+#endif
+    Put(VALUE_TEXTURE_3, value);
     value = byteround(primary_color);
     Put(VALUE_PRIMARY_COLOR, value);
     value = vec4(0.0);
@@ -645,8 +692,8 @@ void main() {
     Put(VALUE_CONSTANT, value);
     Put(VALUE_PREVIOUS, value);
 
-    vec4 combiner_output = vec4(0.0);
-    vec4 next_combiner_buffer = tev_combiner_buffer_color;
+    MED vec4 combiner_output = vec4(0.0);
+    MED vec4 next_combiner_buffer = tev_combiner_buffer_color;
     int stages = si_stage_count.x;
     for (int s = 0; s < stages; s++) {
         ivec4 red = si_stages[s].red;
@@ -654,16 +701,16 @@ void main() {
         ivec4 blue = si_stages[s].blue;
         ivec4 alpha = si_stages[s].alpha;
         BRANCH if ((alpha.w & 4) == 0) {
-            vec4 color_sign = si_stages[s].color_sign;
-            vec4 color_add = si_stages[s].color_add;
-            vec4 constant = const_color[blue.w];
+            MED vec4 color_sign = si_stages[s].color_sign;
+            MED vec4 color_add = si_stages[s].color_add;
+            MED vec4 constant = const_color[blue.w];
             Put(VALUE_CONSTANT, constant);
 
             // (Only the operands the operation takes: reading one costs more than working with it)
-            vec3 c1 = vec3(values[red.x], values[green.x], values[blue.x]) * color_sign.x +
-                      vec3(color_add.x);
-            vec3 c2 = vec3(0.0);
-            vec3 c3 = vec3(0.0);
+            MED vec3 c1 = vec3(values[red.x], values[green.x], values[blue.x]) * color_sign.x +
+                          vec3(color_add.x);
+            MED vec3 c2 = vec3(0.0);
+            MED vec3 c3 = vec3(0.0);
             BRANCH if (red.w != 0) {
                 c2 = vec3(values[red.y], values[green.y], values[blue.y]) * color_sign.y +
                      vec3(color_add.y);
@@ -672,17 +719,17 @@ void main() {
                          vec3(color_add.z);
                 }
             }
-            vec3 color_output =
+            MED vec3 color_output =
                 byteround(clamp(CombineColor(red.w, c1, c2, c3), vec3(0.0), vec3(1.0)));
 
-            float alpha_output = color_output.r;
+            MED float alpha_output = color_output.r;
             // (The result of the dot product over all four channels is the alpha as well)
             BRANCH if (red.w != 7) {
-                vec4 alpha_sign = si_stages[s].alpha_sign;
-                vec4 alpha_add = si_stages[s].alpha_add;
-                float a1 = values[alpha.x] * alpha_sign.x + alpha_add.x;
-                float a2 = values[alpha.y] * alpha_sign.y + alpha_add.y;
-                float a3 = values[alpha.z] * alpha_sign.z + alpha_add.z;
+                MED vec4 alpha_sign = si_stages[s].alpha_sign;
+                MED vec4 alpha_add = si_stages[s].alpha_add;
+                MED float a1 = values[alpha.x] * alpha_sign.x + alpha_add.x;
+                MED float a2 = values[alpha.y] * alpha_sign.y + alpha_add.y;
+                MED float a3 = values[alpha.z] * alpha_sign.z + alpha_add.z;
                 alpha_output = byteround(clamp(CombineAlpha(green.w, a1, a2, a3), 0.0, 1.0));
             }
 

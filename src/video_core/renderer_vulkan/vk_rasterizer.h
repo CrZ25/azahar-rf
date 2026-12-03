@@ -481,8 +481,9 @@ private:
     double stand_in_cpu_drawing_ms{};
     /// The shading of the draw last taken ends here
     void EndStandInCpuShading();
-    /// The triangles being gathered are of such a draw: they are drawn with the stand-in if its
-    /// pipeline is there at once, and left out if not, never waited for
+    /// The triangles being gathered are of such a draw: they are drawn with the draw's own
+    /// pipeline or the stand-in's if one is there at once, and left out if not, never waited
+    /// for
     bool stand_in_cpu_draw{};
 
     /// The pipeline of the draw being put together with the stand-in in the place of its
@@ -495,14 +496,20 @@ private:
     /// does not know the draw
     StandInEntry* StandInEntryOfDraw(u32 rate);
     /// Whether a draw of so many vertices that is about to be left out for its vertex stage is
-    /// shaded on the CPU and drawn with the stand-in instead (stand_in_cpu_draw is then set, and
-    /// the caller has the draw shaded here)
+    /// shaded on the CPU instead (stand_in_cpu_draw is then set, and the caller has the draw
+    /// shaded here): its triangles are drawn by its own fragment shader with the pass-through
+    /// vertex shader, or by the stand-in where that is in use. Without the stand-in only if the
+    /// first of those pipelines is there now (OwnPipelineForCpuVertices).
     bool StandInOnCpu(u32 vertices);
     /// How coarsely the draw being put together is shaded if the stand-in draws it: by the
     /// scale and the samples of its target (StandInShaderId)
     u32 StandInRateOfDraw() const;
     /// Has the parts of pipelines with the stand-in built at a rate, in the shader cache now in
     /// use: of the plain variants, and of those for shadow maps too if asked
+    /// Whether the pipeline of the draw being put together with the pass-through vertex shader
+    /// in the place of its own, what its triangles are drawn with when they are shaded on the
+    /// CPU, is there now. If not, its build is begun.
+    bool OwnPipelineForCpuVertices();
     void WarmStandIn(u32 rate, bool shadow_map_variants);
     /// Before a draw may be drawn with the stand-in: has WarmStandIn done where it is due, for
     /// the rate the draw would have

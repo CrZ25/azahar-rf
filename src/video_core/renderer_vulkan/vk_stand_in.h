@@ -82,8 +82,9 @@ public:
     ~StandIn();
 
     /// Texture unit 0 as a 2D texture, a shadow map or a cube map, each with the depth left to
-    /// the rasterizer or set by the shader (STAND_IN_PLAIN_VARIANTS), and each again for a draw
-    /// that renders a shadow map
+    /// the rasterizer or set by the shader, and each of those with lighting and without
+    /// (STAND_IN_PLAIN_VARIANTS); and the three kinds of unit 0 again for a draw that renders a
+    /// shadow map
     static constexpr u32 NUM_VARIANTS = STAND_IN_PLAIN_VARIANTS + 3;
 
     /// Fills in what the stand-in reads for a draw whose own shader would be made from `fs`

@@ -1280,6 +1280,7 @@ bool RasterizerVulkan::AccelerateDrawBatchInternal(bool is_indexed) {
     PipelineCache::Bindings stand_in_bindings{};
     PipelineCache::ChosenShader own_shader{};
     bool stood_in = false;
+    const u32 not_ready_before = stand_in_not_ready;
     if (stand_in) {
         RefreshStandIn();
         const bool for_all =
@@ -1297,7 +1298,7 @@ bool RasterizerVulkan::AccelerateDrawBatchInternal(bool is_indexed) {
             // (The stand-in's pipeline was not there either: its vertex stage is not built. The
             // draw was counted as left out for that, and is counted again where it is drawn.)
             if (StandInOnCpu(vertices)) {
-                stand_in_not_ready--;
+                stand_in_not_ready = not_ready_before;
                 LogWaitingDraw("its pipeline", "shaded on the CPU, not waited for");
                 waiting_cpu_batch = true;
                 return false;
@@ -1354,10 +1355,21 @@ bool RasterizerVulkan::AccelerateDrawBatchInternal(bool is_indexed) {
 }
 
 bool RasterizerVulkan::StandInOnCpu(u32 vertices) {
-    if (!stand_in ||
-        (Common::TraceMarkers::Experiments5() & Common::TraceMarkers::StandInNoCpuVertices) != 0 ||
-        stand_in_cpu_vertices + vertices > STAND_IN_CPU_VERTICES_A_FRAME ||
-        StandInEntryOfDraw(StandInRateOfDraw()) == nullptr) {
+    if ((Common::TraceMarkers::Experiments5() & Common::TraceMarkers::StandInNoCpuVertices) != 0 ||
+        stand_in_cpu_vertices + vertices > STAND_IN_CPU_VERTICES_A_FRAME) {
+        return false;
+    }
+    // What will draw the triangles: the stand-in, where it is in use and knows the draw, if the
+    // draw's own fragment shader cannot. Without the stand-in only that shader can, in a
+    // pipeline with the pass-through vertex shader: the draw is taken if that pipeline is there
+    // now, which it is when only the vertex side was missing (the fragment part is built, and
+    // the two are put together without the driver compiling anything). A GPU the stand-in is
+    // not used on, one that cannot shade coarsely, left every such draw out.
+    const bool stand_in_draws = stand_in && StandInEntryOfDraw(StandInRateOfDraw()) != nullptr;
+    if (!stand_in_draws &&
+        ((Common::TraceMarkers::Experiments6() &
+          Common::TraceMarkers::LegacyCoverWithStandInOnly) != 0 ||
+         !OwnPipelineForCpuVertices())) {
         return false;
     }
     if (stand_in_cpu_draw) {
@@ -1370,6 +1382,24 @@ bool RasterizerVulkan::StandInOnCpu(u32 vertices) {
     stand_in_cpu_draw = true;
     stand_in_cpu_started = std::chrono::steady_clock::now();
     return true;
+}
+
+bool RasterizerVulkan::OwnPipelineForCpuVertices() {
+    // The pipeline DrawTriangles will ask for: the draw's state and fragment shader as they are
+    // now, with what triangles shaded here are drawn with
+    const PipelineCache::ChosenShader vs = pipeline_cache.ChosenFor(ProgramType::VS);
+    const PipelineCache::ChosenShader gs = pipeline_cache.ChosenFor(ProgramType::GS);
+    PipelineInfo info = pipeline_info;
+    info.state.rasterization.topology.Assign(Pica::PipelineRegs::TriangleTopology::List);
+    info.state.vertex_layout = software_layout;
+    pipeline_cache.UseTrivialVertexShader(pica.DrawsWide());
+    pipeline_cache.UseTrivialGeometryShader();
+    // (Not waited for; if it has to be built, that begins here and it is there for the frames
+    // that follow)
+    GraphicsPipeline* const pipeline = pipeline_cache.FindPipeline(info, false, false);
+    pipeline_cache.RestoreShader(ProgramType::VS, vs);
+    pipeline_cache.RestoreShader(ProgramType::GS, gs);
+    return pipeline != nullptr;
 }
 
 void RasterizerVulkan::EndStandInCpuShading() {
@@ -2849,8 +2879,10 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed) {
         bool stood_in = false;
         if (stand_in) {
             RefreshStandIn();
+        }
+        if (stand_in || stand_in_cpu_draw) {
             draw.pipeline = pipeline_cache.FindPipeline(pipeline_info, false, false);
-            if (!draw.pipeline) {
+            if (!draw.pipeline && stand_in) {
                 draw.pipeline = FindStandIn(draw.info, draw.bindings, own_shader);
                 stood_in = draw.pipeline != nullptr;
             }

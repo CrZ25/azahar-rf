@@ -349,9 +349,11 @@ constexpr u64 STAND_IN_SHADER_ID = 0x5354414E44494E00ULL;
 constexpr bool IsStandInShader(u64 fragment_shader_id) {
     return fragment_shader_id >= STAND_IN_SHADER_ID && fragment_shader_id < STAND_IN_SHADER_ID + 64;
 }
-/// The first so many variants shade a pixel like any shader; those after them write a shadow map
-/// texel by texel, and are never shaded more coarsely
-constexpr u32 STAND_IN_PLAIN_VARIANTS = 6;
+/// The first so many variants shade a pixel like any shader (the six with lighting, then the same
+/// six without); those after them write a shadow map texel by texel, and are never shaded more
+/// coarsely
+constexpr u32 STAND_IN_LIT_VARIANTS = 6;
+constexpr u32 STAND_IN_PLAIN_VARIANTS = 2 * STAND_IN_LIT_VARIANTS;
 /// The id of a variant in a pipeline that shades one fragment for a square of pixels with a side
 /// of two to the power `rate_log2` (0: a pixel each). The stand-in takes several times as long as
 /// the shader it stands in for, for the frames it is drawn with; shaded coarsely it takes a

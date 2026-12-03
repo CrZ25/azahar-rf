@@ -280,12 +280,16 @@ StandIn::StandIn(const Instance& instance_) : instance{instance_}, worker{1, "St
         shader->compile = [this, shader, variant, barycentric] {
             [[maybe_unused]] const auto start = ShaderTiming::Clock::now();
             const bool plain = variant < STAND_IN_PLAIN_VARIANTS;
+            // (The plain ones: unit 0 and the depth as the first six have them, with lighting in
+            // those and without in the six after them)
+            const u32 shape = variant % STAND_IN_LIT_VARIANTS;
             const std::string code =
                 fmt::format("#version 450 core\n#define TEX0_KIND {}\n#define WRITES_DEPTH {}\n"
                             "#define BARYCENTRIC {}\n#define REAL_BRANCHES 1\n"
-                            "#define SHADOW_TARGET {}\n",
-                            plain ? variant / 2 : variant - STAND_IN_PLAIN_VARIANTS,
-                            plain ? variant % 2 : 0u, barycentric ? 1 : 0, plain ? 0 : 1) +
+                            "#define SHADOW_TARGET {}\n#define LIT {}\n#define HALF 1\n",
+                            plain ? shape / 2 : variant - STAND_IN_PLAIN_VARIANTS,
+                            plain ? shape % 2 : 0u, barycentric ? 1 : 0, plain ? 0 : 1,
+                            !plain || variant < STAND_IN_LIT_VARIANTS ? 1 : 0) +
                 std::string{HostShaders::VULKAN_STAND_IN_FRAG};
             const std::vector<u32> spirv = CompileGLSL(code, vk::ShaderStageFlagBits::eFragment);
             if (spirv.empty()) {
@@ -384,7 +388,11 @@ bool StandIn::Configure(const FSConfig& fs, const Pica::Shader::UserConfig& user
     if (framebuffer.shadow_rendering) {
         variant = STAND_IN_PLAIN_VARIANTS + kind;
     } else {
-        variant = kind * 2 + (framebuffer.depth_from_viewport ? 0u : 1u);
+        // (Without lighting, or with nobody to read the colour, the variant that has none of it:
+        // the GPU shades more fragments at a time with a shader that takes fewer registers)
+        const bool lit = lighting.enable && !framebuffer.color_unused;
+        variant = kind * 2 + (framebuffer.depth_from_viewport ? 0u : 1u) +
+                  (lit ? 0u : STAND_IN_LIT_VARIANTS);
         config.stage_count.y = static_cast<s32>(rate_log2);
     }
 
