@@ -141,9 +141,13 @@ public:
     /// Get the color and depth surfaces based on the framebuffer configuration. With
     /// depth_overwritten the draw this is for replaces depth and stencil in every pixel of its
     /// viewport, so the depth surface is made ready without what it held there being brought
-    /// (see ValidateSurface).
+    /// (see ValidateSurface). With color_overwritten it replaces the colour there as well and
+    /// reads nothing of the buffer, which is made use of where the screens have scales of their
+    /// own: the colour surface then is one of two images of the buffer, and what would be
+    /// brought is the other screen's picture from the other one.
     FramebufferHelper<T> GetFramebufferSurfaces(bool using_color_fb, bool using_depth_fb,
-                                                bool depth_overwritten = false);
+                                                bool depth_overwritten = false,
+                                                bool color_overwritten = false);
 
     /// These parameters with the images the surfaces they name are in now
     FramebufferParams WithCurrentImages(FramebufferParams params) const;
@@ -261,9 +265,12 @@ private:
     /// validation stops, returning false, as soon as it would have to read another surface back
     /// from the host GPU; whatever was validated up to that point stays valid. With
     /// needs_contents unset the caller overwrites all of the range before anything reads it:
-    /// the range counts as valid from then on and nothing is brought to it.
+    /// the range counts as valid from then on and nothing is brought to it. With own_screen the
+    /// surface is a screen's image of a buffer the other screen has an image of as well, at
+    /// that screen's scale: what the other image holds of the range is the other screen's
+    /// picture and stays where it is (see the place in ValidateSurface).
     bool ValidateSurface(SurfaceId surface, PAddr addr, u32 size, bool allow_download = true,
-                         bool needs_contents = true);
+                         bool needs_contents = true, bool own_screen = false);
 
     /// Copies pixel data in interval from the guest VRAM to the host GPU surface
     void UploadSurface(Surface& surface, SurfaceInterval interval);
@@ -365,6 +372,8 @@ private:
         u32 color_level{};
         u32 depth_level{};
         Common::Rectangle<u32> fb_rect{};
+        /// The scale of the colour surface found (see GetTextureSurface)
+        Common::ResolutionScale color_scale;
     };
     LastTarget last_target;
 
@@ -445,15 +454,34 @@ private:
         std::array<u64, 2> marked{};
         /// For the log: draws since the last report
         u32 draws{};
+        /// What the buffer's picture had last been copied to when the draws of this use came:
+        /// 0 the top screen, 1 the bottom screen, -1 neither yet. A game can draw both screens
+        /// into one buffer through one viewport, one after the other (clear, the top screen's
+        /// draws, copy, clear, the bottom screen's draws, copy: Hyrule Warriors Legends), and
+        /// then the viewport tells nothing: what is drawn after the copy to one screen is the
+        /// other's picture, and it is a use of its own.
+        int after{-1};
+        /// The count of target lookups (use_draws) at its last draw: of the uses a copy reads,
+        /// the one drawn to last made the picture
+        u64 drawn{};
     };
     /// A mark holds for so many frames after the last copy that set it, a use is forgotten so
     /// many frames after its last draw
     static constexpr u64 TARGET_USE_MARK_FRAMES = 30;
     static constexpr u64 TARGET_USE_KEPT_FRAMES = 600;
-    static constexpr std::size_t MOST_TARGET_USES = 24;
+    static constexpr std::size_t MOST_TARGET_USES = 32;
     std::vector<TargetUse> target_uses;
     std::size_t last_target_use{};
     u64 use_frame{1};
+    u64 use_draws{};
+    /// The screen each colour buffer's picture was last copied to (TargetUse::after), by the
+    /// buffer's address
+    struct BufferOut {
+        PAddr addr{};
+        int screen{-1};
+        u64 frame{};
+    };
+    std::array<BufferOut, 16> buffer_outs{};
     /// For the log: host pixels brought from an image of one scale into an image of another,
     /// and pictures copied into the bottom screen's display buffer, since the last report
     u64 pixels_between_scales{};
@@ -468,9 +496,27 @@ private:
                              const Common::Rectangle<u32>& viewport_clamped);
     /// The scale a use is rendered at
     Common::ResolutionScale ScaleOf(const TargetUse& use) const;
-    /// Which screen's display buffer begins at `addr`: 0 the top screen's, 1 the bottom
+    /// The display buffers the registers have named for each screen of late. A game shows a
+    /// screen from two or three buffers in turn and names one only as it is shown, a frame
+    /// after the picture was copied into it: at the time of the copy the registers hold the
+    /// buffers shown before it. (The Legend of Zelda: A Link Between Worlds turns three for
+    /// each screen: no copy went into a buffer the registers named, and no use of a target was
+    /// ever told its screen.)
+    struct ShownBuffer {
+        PAddr addr{};
+        u32 bytes{};
+        u32 screen{};
+        /// When (use_frame) the registers last named it (0: never)
+        u64 seen{};
+    };
+    /// A buffer counts as a screen's for so many frames after the registers last named it
+    static constexpr u64 SHOWN_BUFFER_FRAMES = 600;
+    std::array<ShownBuffer, 16> shown_buffers{};
+    /// Enters the buffers the registers name now
+    void NoteScreenBuffers();
+    /// Which screen's display buffer `addr` lies in: 0 the top screen's, 1 the bottom
     /// screen's, -1 none
-    int ScreenOfBuffer(PAddr addr) const;
+    int ScreenOfBuffer(PAddr addr);
     /// A picture was copied out of `source` into a display buffer of `screen`
     void NoteCopiedOut(const SurfaceInterval& source, int screen);
     /// A line for the log of the uses seen and what they are rendered at

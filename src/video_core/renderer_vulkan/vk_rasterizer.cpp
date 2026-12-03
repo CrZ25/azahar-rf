@@ -2382,8 +2382,37 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed) {
     // And whatever it ends that had this draw's depth buffer leaves it for this draw.)
     renderpass_cache.NoteDrawGetsReady(same_target, shadow_rendering ? 0 : target.depth_addr,
                                        depth_overwritten);
+    // And a draw that replaces the colour in all of its viewport needs nothing of what the
+    // colour buffer held there, unless it reads the buffer it goes into: a texture unit that
+    // takes its memory (a filter over the picture, done in place) reads it before it is
+    // written. What the cache makes of that: GetFramebufferSurfaces.
+    const bool color_overwritten = next_draw_overwrites_color && needs_color_fb &&
+                                   !shadow_rendering && [&] {
+        const auto textures = regs.texturing.GetTextures();
+        using TextureType = Pica::TexturingRegs::TextureConfig::TextureType;
+        if (textures[0].enabled && (textures[0].config.type == TextureType::ShadowCube ||
+                                    textures[0].config.type == TextureType::TextureCube)) {
+            return false;
+        }
+        // (At the most four bytes a pixel, of the buffer and of a texture)
+        const u64 begin = target.color_addr;
+        const u64 end = begin + u64{target.width} * target.height * 4;
+        for (const auto& texture : textures) {
+            if (!texture.enabled) {
+                continue;
+            }
+            const u64 first = texture.config.GetPhysicalAddress();
+            const u64 bytes = static_cast<u64>(texture.config.width.Value()) *
+                              static_cast<u64>(texture.config.height.Value()) * 4;
+            if (first < end && first + bytes > begin) {
+                return false;
+            }
+        }
+        return true;
+    }();
     auto fb_helper = res_cache.GetFramebufferSurfaces(using_color_fb, using_depth_fb,
-                                                      depth_overwritten || depth_values_reset);
+                                                      depth_overwritten || depth_values_reset,
+                                                      color_overwritten);
     // A draw that only tests depth leaves the depth buffer as it was: it is not written, and
     // other surfaces of the same memory keep what they hold. (Dragon Quest VIII tests its
     // scene's depth, a buffer of 512x400, through a target of 512x512 at the same address
