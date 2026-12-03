@@ -5218,6 +5218,16 @@ bool PicaCore::ForDrawnTriangles(bool is_indexed, u32 most_vertices, f32& width,
         drawn = KeepWhere(drawn, [](const ClipPoint& p) { return p.w * DEPTH_TOLERANCE - p.z; });
         drawn = KeepWhere(drawn,
                           [](const ClipPoint& p) { return p.z + p.w * (1.f + DEPTH_TOLERANCE); });
+        // And what lies far beside the viewport, a band of a quarter of it left around: a
+        // corner close to the plane of the eye lands millions of pixels out, too far to say
+        // where its edges pass a pixel (FAR_OUT below), and its triangle was then not counted
+        // on, though what it covers of the viewport is plain. A backdrop around the camera has
+        // such triangles whenever the camera turns one of them edge on.
+        constexpr f32 BAND = 1.5f;
+        drawn = KeepWhere(drawn, [](const ClipPoint& p) { return p.w * BAND - p.x; });
+        drawn = KeepWhere(drawn, [](const ClipPoint& p) { return p.w * BAND + p.x; });
+        drawn = KeepWhere(drawn, [](const ClipPoint& p) { return p.w * BAND - p.y; });
+        drawn = KeepWhere(drawn, [](const ClipPoint& p) { return p.w * BAND + p.y; });
         if (drawn.size() < 3) {
             continue;
         }
@@ -5362,7 +5372,27 @@ bool PicaCore::MeshCoversViewport(bool is_indexed, bool* exactly) {
             too_many = pieces.size() > MOST_PIECES;
             return !too_many && !pieces.empty();
         });
+#ifdef CITRA_ENABLE_TRACE_MARKERS
+    // For the log of builds that say more: a backdrop (a mesh drawn with the depth test at
+    // always that writes depth) found not to cover its viewport, and by what
+    static u32 backdrops_told = 0;
+    const auto& merger = regs.internal.framebuffer.output_merger;
+    const bool backdrop = merger.depth_test_enable && merger.depth_write_enable &&
+                          merger.depth_test_func == FramebufferRegs::CompareFunc::Always &&
+                          regs.internal.pipeline.num_vertices >= 8;
+#endif
     if (!shaded || !begun || too_many) {
+#ifdef CITRA_ENABLE_TRACE_MARKERS
+        if (backdrop && backdrops_told < 24) {
+            backdrops_told++;
+            LOG_INFO(HW_GPU,
+                     "Cover test: a backdrop of {} vertices is not taken to cover its viewport: "
+                     "shaded {}, a triangle of it drawn {}, too many pieces {} ({} triangles gone "
+                     "through, {} pieces left)",
+                     static_cast<u32>(regs.internal.pipeline.num_vertices), shaded, begun,
+                     too_many, triangles, pieces.size());
+        }
+#endif
         return false;
     }
     f32 left = 0.f;
@@ -5392,7 +5422,47 @@ bool PicaCore::MeshCoversViewport(bool is_indexed, bool* exactly) {
     CITRA_FRAME_DUMP(
         "  draw: its {} triangles leave {:.2f} square pixels of the viewport uncovered", triangles,
         left);
+    // What is left may be seams. Each triangle is cut on its own, at the depth range and beside
+    // the viewport, and where two that share an edge are cut, the cuts come out a rounding
+    // error apart: a gap a hundred-thousandth of a pixel wide and as long as the edge, which
+    // adds up to more than rounding is allowed here. A seam is no hole, since no pixel's middle
+    // lies in it (the GPU draws the triangles uncut, and their shared edge is one edge). So
+    // where little is left, the pixels' middles are asked one by one, as of a large mesh.
+    // (Star Fox 64 3D begins each eye's image with a backdrop of 34 vertices that resets colour
+    // and depth: after the two of its triangles that span the viewport, 0.01 to 0.02 square
+    // pixels were left along the edge they share in some frames and none in others, as the
+    // craft turned. In the frames with a seam the image counted as made from the depth the
+    // other eye's draws had left, and where those were left out as unseen that was a wrong
+    // guess, four in 75 seconds of flight.)
+    constexpr f32 SEAMS_AT_MOST = 1.f;
+    if (left > LEFT_BY_ROUNDING && left <= SEAMS_AT_MOST &&
+        LargeMeshCoversPixels(is_indexed, TwinState(false))) {
+        left = 0.f;
+    }
     if (left > LEFT_BY_ROUNDING) {
+#ifdef CITRA_ENABLE_TRACE_MARKERS
+        if (backdrop && backdrops_told < 24) {
+            backdrops_told++;
+            f32 x0 = width;
+            f32 y0 = height;
+            f32 x1 = 0.f;
+            f32 y1 = 0.f;
+            for (const Polygon& piece : pieces) {
+                for (const Point& point : piece) {
+                    x0 = std::min(x0, point.x);
+                    y0 = std::min(y0, point.y);
+                    x1 = std::max(x1, point.x);
+                    y1 = std::max(y1, point.y);
+                }
+            }
+            LOG_INFO(HW_GPU,
+                     "Cover test: a backdrop of {} vertices leaves {:.2f} square pixels of its "
+                     "viewport of {}x{} uncovered after {} triangles, within {:.1f},{:.1f} to "
+                     "{:.1f},{:.1f}",
+                     static_cast<u32>(regs.internal.pipeline.num_vertices), left, width, height,
+                     triangles, x0, y0, x1, y1);
+        }
+#endif
         return false;
     }
     if (exactly != nullptr) {
