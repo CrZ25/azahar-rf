@@ -726,8 +726,7 @@ private:
             case OpCode::Id::JMPU: {
                 if (const auto jumps = ResolveBoolTest(instr, known_bools)) {
                     if (*jumps) {
-                        shader.AddLine("{{ jmp_to = {}u; break; }}",
-                                       instr.flow_control.dest_offset.Value());
+                        AddJump(instr.flow_control.dest_offset.Value());
                         // Nothing that follows runs, up to the next label.
                         offset = PROGRAM_END - 1;
                     }
@@ -744,11 +743,16 @@ private:
 
                 shader.AddLine("if ({}) {{", condition);
                 ++shader.scope;
-                shader.AddLine("{{ jmp_to = {}u; break; }}",
-                               instr.flow_control.dest_offset.Value());
+                AddJump(instr.flow_control.dest_offset.Value());
 
                 --shader.scope;
                 shader.AddLine("}}");
+                if (straight_jumps) {
+                    // What follows up to the next label runs only if the jump was not taken
+                    shader.AddLine("if (jmp_to == {}u) {{", straight_label);
+                    ++shader.scope;
+                    ++straight_guards;
+                }
                 break;
             }
 
@@ -966,15 +970,34 @@ private:
                 }
             } else {
                 labels.insert(subroutine.begin);
+                // A jump is written as "where to" in jmp_to. Where a jump goes back, the
+                // stretches between the labels are the cases of a switch inside a loop, and a
+                // jump goes round the loop. Where every jump goes forward, which is what
+                // programs have (their loops are LOOP instructions), the stretches follow one
+                // another, each run if jmp_to is not past its label, and what follows a jump in
+                // its stretch is run only if the jump was not taken: no loop and no switch, which
+                // the host's compiler could not take apart again (they stayed as loops in the
+                // GPU's code: a program for skinned models 10 to 30% longer for them).
+                straight_jumps = JumpsGoForward(subroutine);
                 shader.AddLine("uint jmp_to = {}u;", subroutine.begin);
-                shader.AddLine("while (true) {{");
-                ++shader.scope;
+                if (!straight_jumps) {
+                    shader.AddLine("while (true) {{");
+                    ++shader.scope;
 
-                shader.AddLine("switch (jmp_to) {{");
+                    shader.AddLine("switch (jmp_to) {{");
+                }
 
                 for (auto label : labels) {
-                    shader.AddLine("case {}u: {{", label);
-                    ++shader.scope;
+                    if (straight_jumps) {
+                        shader.AddLine("if (jmp_to <= {}u) {{", label);
+                        ++shader.scope;
+                        shader.AddLine("jmp_to = {}u;", label);
+                        straight_label = label;
+                        straight_guards = 0;
+                    } else {
+                        shader.AddLine("case {}u: {{", label);
+                        ++shader.scope;
+                    }
 
                     auto next_it = labels.lower_bound(label + 1);
                     u32 next_label = next_it == labels.end() ? subroutine.end : *next_it;
@@ -982,19 +1005,26 @@ private:
                     u32 compile_end = CompileRange(label, next_label);
                     if (compile_end > next_label && compile_end != PROGRAM_END) {
                         // This happens only when there is a label inside a IF/LOOP block
-                        shader.AddLine("{{ jmp_to = {}u; break; }}", compile_end);
+                        AddJump(compile_end);
                         labels.emplace(compile_end);
                     }
 
+                    for (; straight_guards > 0; --straight_guards) {
+                        --shader.scope;
+                        shader.AddLine("}}");
+                    }
                     --shader.scope;
                     shader.AddLine("}}");
                 }
 
-                shader.AddLine("default: return false;");
-                shader.AddLine("}}");
+                if (!straight_jumps) {
+                    shader.AddLine("default: return false;");
+                    shader.AddLine("}}");
 
-                --shader.scope;
-                shader.AddLine("}}");
+                    --shader.scope;
+                    shader.AddLine("}}");
+                }
+                straight_jumps = false;
 
                 shader.AddLine("return false;");
             }
@@ -1007,6 +1037,36 @@ private:
     }
 
 private:
+    /// Whether every jump of the subroutine that can be taken goes forward (its nested blocks
+    /// included, which is more than needed). Its labels are then laid out without a loop.
+    bool JumpsGoForward(const Subroutine& subroutine) const {
+        for (u32 offset = subroutine.begin; offset < subroutine.end && offset < PROGRAM_END;
+             ++offset) {
+            const Instruction instr = {program_code[offset]};
+            const auto opcode = instr.opcode.Value();
+            if (opcode != OpCode::Id::JMPC && opcode != OpCode::Id::JMPU) {
+                continue;
+            }
+            const auto jumps = ResolveBoolTest(instr, known_bools);
+            if (jumps && !*jumps) {
+                continue;
+            }
+            if (instr.flow_control.dest_offset.Value() <= offset) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// Writes a jump to a label of the subroutine being written
+    void AddJump(u32 label) {
+        if (straight_jumps) {
+            shader.AddLine("jmp_to = {}u;", label);
+        } else {
+            shader.AddLine("{{ jmp_to = {}u; break; }}", label);
+        }
+    }
+
     const std::set<Subroutine>& subroutines;
     const ProgramCode& program_code;
     const SwizzleData& swizzle_data;
@@ -1015,6 +1075,13 @@ private:
     const RegGetter& outputreg_getter;
     const bool sanitize_mul;
     const KnownBools known_bools;
+
+    /// The subroutine being written has its labels laid out without a loop (JumpsGoForward):
+    /// the label of the stretch being written, and how many "if the jump was not taken" blocks
+    /// are open in it
+    bool straight_jumps{};
+    u32 straight_label{};
+    u32 straight_guards{};
 
     ShaderWriter shader;
 };
