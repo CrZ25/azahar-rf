@@ -47,15 +47,19 @@ std::array<PicaGSConfigState::SemanticMap, 24> PicaGSConfigState::GetSemanticMap
 
 void PicaVSConfigState::Init(const Pica::RegsInternal& regs, Pica::ShaderSetup& setup) {
     setup.DoProgramCodeFixup();
-    program_hash = setup.GetProgramCodeHash();
-    swizzle_hash = setup.GetSwizzleDataHash();
     main_offset = regs.vs.main_offset;
+    // The program as far as a run from its entry point can come, not all that its memory
+    // holds: what an earlier, longer program left behind this one is none of this shader
+    // (Pica::ShaderSetup::GetReached)
+    const auto reached = setup.GetReached(main_offset);
+    program_hash = reached.code_hash;
+    swizzle_hash = reached.swizzle_hash;
 
     bool_uniform_mask = 0;
     bool_uniform_values = 0;
     if (!(Common::TraceMarkers::Experiments() & Common::TraceMarkers::GenericVertexShaders)) {
-        const auto bools =
-            setup.GetBoolSpecialization(static_cast<u16>(regs.vs.bool_uniforms.Value()));
+        const auto bools = setup.GetBoolSpecialization(
+            static_cast<u16>(regs.vs.bool_uniforms.Value()), main_offset);
         bool_uniform_mask = bools.mask;
         bool_uniform_values = bools.values;
     }

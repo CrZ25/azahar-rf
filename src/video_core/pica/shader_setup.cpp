@@ -3,8 +3,10 @@
 // Refer to the misc/licenses/gplv2.txt file included.
 
 #include <algorithm>
+#include <array>
 #include <limits>
 #include <utility>
+#include <boost/container/small_vector.hpp>
 #include <nihstro/shader_bytecode.h>
 #include "common/assert.h"
 #include "common/bit_set.h"
@@ -129,40 +131,132 @@ u64 ShaderSetup::GetProgramCodeHash() {
     return program_code_hash;
 }
 
-ShaderSetup::BoolSpecialization ShaderSetup::GetBoolSpecialization(u16 bool_uniforms) {
+ShaderSetup::Reached ShaderSetup::GetReached(u32 entry) {
+    using nihstro::Instruction;
     using nihstro::OpCode;
 
-    const u64 program_hash = GetProgramCodeHash();
-    if (!tested_bools_valid || tested_bools_program_hash != program_hash) {
-        tested_bools = 0;
-        for (u32 offset = 0; offset < biggest_program_size; ++offset) {
-            const nihstro::Instruction instr = {program_code[offset]};
-            switch (instr.opcode.Value()) {
-            case OpCode::Id::CALLU:
-            case OpCode::Id::IFU:
+    const u64 key = Common::HashCombine(GetProgramCodeHash(), GetSwizzleDataHash(), u64{entry});
+    if (const auto known = reached_programs.find(key); known != reached_programs.end()) {
+        return known->second;
+    }
+
+    // Every stretch of code the program can run is followed: from where it begins to the
+    // instruction that ends the program, or to where the stretch ends (the return of a call,
+    // the end of a loop's body or of a branch). The translation to a host shader follows the
+    // same stretches (ControlFlowAnalyzer in the GLSL decompiler), those of both outcomes of a
+    // test among them unless it knows the outcome, so it reads nothing that is not followed
+    // here. `ends` holds, for each instruction come to, the farthest end it was followed to.
+    std::array<u16, MAX_PROGRAM_CODE_LENGTH> ends{};
+    boost::container::small_vector<std::pair<u32, u32>, 64> to_follow;
+    const auto follow = [&to_follow](u32 begin, u32 end) {
+        if (begin >= MAX_PROGRAM_CODE_LENGTH || begin == end) {
+            return;
+        }
+        // (A stretch that begins past its end runs to the end of the memory, as the
+        // translation takes it)
+        to_follow.emplace_back(
+            begin, begin < end ? std::min(end, MAX_PROGRAM_CODE_LENGTH) : MAX_PROGRAM_CODE_LENGTH);
+    };
+    follow(entry, MAX_PROGRAM_CODE_LENGTH);
+
+    Reached reached{};
+    while (!to_follow.empty()) {
+        const auto [begin, end] = to_follow.back();
+        to_follow.pop_back();
+        for (u32 offset = begin; offset < end; ++offset) {
+            if (ends[offset] >= end) {
+                // Followed from here before, as far or farther
+                break;
+            }
+            ends[offset] = static_cast<u16>(end);
+            const Instruction instr = {program_code[offset]};
+            const u32 dest = instr.flow_control.dest_offset;
+            const u32 count = instr.flow_control.num_instructions;
+            const OpCode::Id opcode = instr.opcode.Value();
+            if (opcode == OpCode::Id::CALLU || opcode == OpCode::Id::IFU ||
+                opcode == OpCode::Id::JMPU) {
+                reached.tested_bools |= static_cast<u16>(1u << instr.flow_control.bool_uniform_id);
+            }
+            if (opcode == OpCode::Id::END) {
+                break;
+            }
+            switch (opcode) {
+            case OpCode::Id::JMPC:
             case OpCode::Id::JMPU:
-                tested_bools |= 1 << instr.flow_control.bool_uniform_id;
+                follow(dest, end);
+                break;
+            case OpCode::Id::CALL:
+            case OpCode::Id::CALLC:
+            case OpCode::Id::CALLU:
+                follow(dest, dest + count);
+                break;
+            case OpCode::Id::IFC:
+            case OpCode::Id::IFU:
+                // The first branch, the second, and what comes after both
+                follow(offset + 1, dest);
+                follow(dest, dest + count);
+                follow(dest + count, end);
+                break;
+            case OpCode::Id::LOOP:
+                // The body, and what comes after it
+                follow(offset + 1, dest + 1);
+                follow(dest + 1, end);
                 break;
             default:
                 break;
             }
         }
-        specialized_bools.clear();
-        tested_bools_program_hash = program_hash;
-        tested_bools_valid = true;
     }
 
-    if (tested_bools == 0) {
+    boost::container::small_vector<u32, 1024> code;
+    boost::container::small_vector<u32, 512> descriptors;
+    for (u32 offset = 0; offset < MAX_PROGRAM_CODE_LENGTH; ++offset) {
+        if (ends[offset] == 0) {
+            continue;
+        }
+        const Instruction instr = {program_code[offset]};
+        code.push_back(offset);
+        code.push_back(program_code[offset]);
+        // (The descriptor the translation reads for the instruction, where it reads one)
+        switch (instr.opcode.Value().GetInfo().type) {
+        case OpCode::Type::Arithmetic:
+            descriptors.push_back(swizzle_data[instr.common.operand_desc_id]);
+            break;
+        case OpCode::Type::MultiplyAdd:
+            descriptors.push_back(swizzle_data[instr.mad.operand_desc_id]);
+            break;
+        default:
+            break;
+        }
+    }
+    reached.code_hash = Common::ComputeHash64(code.data(), code.size() * sizeof(u32));
+    reached.swizzle_hash =
+        Common::ComputeHash64(descriptors.data(), descriptors.size() * sizeof(u32));
+
+    if (reached_programs.size() >= MAX_KEPT) {
+        reached_programs.clear();
+    }
+    reached_programs.emplace(key, reached);
+    return reached;
+}
+
+ShaderSetup::BoolSpecialization ShaderSetup::GetBoolSpecialization(u16 bool_uniforms, u32 entry) {
+    const Reached reached = GetReached(entry);
+    if (reached.tested_bools == 0) {
         return {};
     }
-    const u16 values = bool_uniforms & tested_bools;
-    if (std::ranges::find(specialized_bools, values) == specialized_bools.end()) {
-        if (specialized_bools.size() == specialized_bools.capacity()) {
+    const u16 values = bool_uniforms & reached.tested_bools;
+    if (specialized_bools.size() >= MAX_KEPT) {
+        specialized_bools.clear();
+    }
+    auto& sets = specialized_bools[Common::HashCombine(reached.code_hash, reached.swizzle_hash)];
+    if (std::ranges::find(sets, values) == sets.end()) {
+        if (sets.size() == sets.capacity()) {
             return {};
         }
-        specialized_bools.push_back(values);
+        sets.push_back(values);
     }
-    return {tested_bools, values};
+    return {reached.tested_bools, values};
 }
 
 u64 ShaderSetup::GetSwizzleDataHash() {

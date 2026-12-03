@@ -1155,6 +1155,10 @@ bool ShaderDiskCache::InitVSCache(const std::atomic_bool& stop_loading,
     // and memory usage.
     std::unique_ptr<Common::StaticLRUCache<u64, VSProgramEntry, 10>> program_lru =
         std::make_unique<Common::StaticLRUCache<u64, VSProgramEntry, 10>>();
+    // (Stored configurations that were given the name they have now, and how many are left of
+    // them: see below)
+    u32 renamed_configs = 0;
+    u32 kept_renamed_configs = 0;
 
     for (auto& offset : pending_configs) {
         if (stop_loading) {
@@ -1231,16 +1235,6 @@ bool ShaderDiskCache::InitVSCache(const std::atomic_bool& stop_loading,
                     }
 
                     program_lru_entry = *program_entry;
-
-                    bool new_program =
-                        known_vertex_programs.emplace(entry->program_entry_id).second;
-
-                    if (new_program && regenerate_file) {
-                        // When regenerating, only append if it's a new program entry not seen
-                        // before.
-                        AppendVSProgram(*regenerate_file, program_lru_entry,
-                                        entry->program_entry_id);
-                    }
                 }
 
                 // Recompile SPIRV from config and program now.
@@ -1253,17 +1247,49 @@ bool ShaderDiskCache::InitVSCache(const std::atomic_bool& stop_loading,
                                                 program_lru_entry.swizzle_len);
                 shader_setup->DoProgramCodeFixup();
 
-                if (entry->vs_config.state.program_hash != shader_setup->GetProgramCodeHash() ||
-                    entry->vs_config.state.swizzle_hash != shader_setup->GetSwizzleDataHash()) {
-                    LOG_ERROR(Render_Vulkan, "Unexpected ShaderSetup hash mismatch");
+                // A configuration names its program by what a run from the entry point can come
+                // to (Pica::ShaderSetup::GetReached). One stored before that named it by all
+                // that the program's memory held: it is given the name it would have now, and
+                // those that have become the same shader are kept once.
+                PicaVSConfig config = entry->vs_config;
+                u64 config_id = curr.Id();
+                const auto reached = shader_setup->GetReached(config.state.main_offset);
+                if (config.state.program_hash != reached.code_hash ||
+                    config.state.swizzle_hash != reached.swizzle_hash) {
+                    if (config.state.program_hash != shader_setup->GetProgramCodeHash() ||
+                        config.state.swizzle_hash != shader_setup->GetSwizzleDataHash()) {
+                        LOG_ERROR(Render_Vulkan, "Unexpected ShaderSetup hash mismatch");
+                        programmable_vertex_map.erase(iter_config);
+                        continue;
+                    }
+                    config.state.program_hash = reached.code_hash;
+                    config.state.swizzle_hash = reached.swizzle_hash;
+                    // (The bools it was specialized for, as far as the run tests them)
+                    config.state.bool_uniform_mask &= reached.tested_bools;
+                    config.state.bool_uniform_values &= config.state.bool_uniform_mask;
+                    config_id = config.Hash();
+                    renamed_configs++;
                     programmable_vertex_map.erase(iter_config);
-                    continue;
+                    const auto [iter_renamed, is_new] =
+                        programmable_vertex_map.try_emplace(config_id);
+                    if (!is_new) {
+                        continue;
+                    }
+                    iter_config = iter_renamed;
+                    kept_renamed_configs++;
+                }
+                const u64 program_id =
+                    Common::HashCombine(config.state.program_hash, config.state.swizzle_hash);
+                if (known_vertex_programs.emplace(program_id).second && regenerate_file) {
+                    // When regenerating, only append if it's a new program entry not seen
+                    // before.
+                    AppendVSProgram(*regenerate_file, program_lru_entry, program_id);
                 }
 
-                ExtraVSConfig extra_config = parent.CalcExtraConfig(entry->vs_config);
+                ExtraVSConfig extra_config = parent.CalcExtraConfig(config);
 
                 auto program_glsl = Common::HashableString(
-                    GLSL::GenerateVertexShader(*shader_setup, entry->vs_config, extra_config));
+                    GLSL::GenerateVertexShader(*shader_setup, config, extra_config));
                 if (program_glsl.empty()) {
                     LOG_ERROR(Render_Vulkan, "Failed to retrieve programmable vertex shader");
                     programmable_vertex_map.erase(iter_config);
@@ -1297,8 +1323,10 @@ bool ShaderDiskCache::InitVSCache(const std::atomic_bool& stop_loading,
                     // adjust it.
                     std::unique_ptr<VSConfigEntry> entry_copy =
                         std::make_unique<VSConfigEntry>(*entry);
+                    entry_copy->vs_config = config;
+                    entry_copy->program_entry_id = program_id;
                     entry_copy->spirv_entry_id = spirv_id;
-                    AppendVSConfig(*regenerate_file, *entry_copy, curr.Id());
+                    AppendVSConfig(*regenerate_file, *entry_copy, config_id);
                 }
 
                 // Asign the SPIRV shader to the config
@@ -1307,6 +1335,13 @@ bool ShaderDiskCache::InitVSCache(const std::atomic_bool& stop_loading,
                 LOG_DEBUG(Render_Vulkan, "    linked with SPIRV {:016X}.", entry->spirv_entry_id);
             }
         }
+    }
+
+    if (renamed_configs != 0) {
+        LOG_INFO(Render_Vulkan,
+                 "Vertex shaders stored by all that their program's memory held: {} "
+                 "configurations, {} as told apart by what the program runs",
+                 renamed_configs, kept_renamed_configs);
     }
 
     if (regenerate_file) {
