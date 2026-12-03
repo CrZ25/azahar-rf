@@ -7,6 +7,7 @@
 #include <array>
 #include <cstddef>
 #include <string>
+#include <utility>
 #include <vector>
 #include "common/common_types.h"
 
@@ -26,10 +27,16 @@ namespace Loader::BootCode {
  * in a session that began with a state, or ran with memory that was not there.
  *
  * So the loader keeps what it made of the game's code at boot, next to the code as the
- * cartridge has it, and after a load the game's process gets this boot's code and read-only data
- * back, the memory a mod needs beyond the game's .bss, and, of its writable data, what the
- * patches set where the game has not changed it since. Only for a state of the same version of
- * the game: its code may differ from the cartridge's by what patches write, and by no more.
+ * cartridge has it, and after a load the game's process gets, of its code and read-only data,
+ * the places a patch writes as this boot made them (and those the patch of the boot that saved
+ * the state wrote, taken out again), the memory a mod needs beyond the game's .bss, and, of its
+ * writable data, what the patches set where the game has not changed it since. Only for a state
+ * of the same version of the game: its code may differ from the cartridge's by what patches
+ * write, and by no more.
+ *
+ * The rest of the code stays as the state has it. A game writes its own code as it runs (one
+ * that links modules into itself has hundreds of its branches set to where they landed), and
+ * that is the game's state like the rest of its memory.
  */
 
 struct Segment {
@@ -38,6 +45,12 @@ struct Segment {
     u32 size = 0;
 };
 
+/// A stretch of the code as mapped: where it begins in it and how many bytes it has
+using Stretch = std::pair<u32, u32>;
+
+/// The stretches an IPS patch writes
+std::vector<Stretch> IpsStretches(const std::vector<u8>& ips);
+
 /**
  * Keeps the code a boot made for the game.
  * @param segments  text, read-only data, data (with .bss), as the process maps them
@@ -45,9 +58,12 @@ struct Segment {
  * @param cartridge the same without the patches
  * @param own_data_size the data segment's size with only the game's own .bss
  * @param patch     what patched it, for the log (empty: nothing)
+ * @param written   the stretches the patch wrote, where they are known (empty: found by where
+ *                  made and cartridge differ)
  */
 void Keep(u64 program_id, const std::array<Segment, 3>& segments, std::vector<u8> made,
-          std::vector<u8> cartridge, u32 own_data_size, std::string patch);
+          std::vector<u8> cartridge, u32 own_data_size, std::string patch,
+          std::vector<Stretch> written);
 
 /// After a save state was loaded: gives the game's process the code this boot made, see above
 void Restore(Core::System& system);

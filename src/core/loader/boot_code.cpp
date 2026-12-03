@@ -32,7 +32,15 @@ struct Kept {
     std::vector<u8> cartridge;
     u32 own_data_size = 0;
     std::string patch;
+    std::vector<Stretch> written;
 };
+
+/// The most zero bytes of the cartridge's code between two places a patch changed that are
+/// taken for the patch's as well, where the stretches it wrote are not known
+constexpr u32 MAX_PATCH_GAP = 1024;
+
+/// How many of the places a game wrote into its own code the log is told the addresses of
+constexpr std::size_t MAX_PLACES_TOLD = 8;
 
 std::mutex mutex;
 Kept kept;
@@ -63,8 +71,38 @@ void Refuse(const std::string& why) {
 
 } // namespace
 
+std::vector<Stretch> IpsStretches(const std::vector<u8>& ips) {
+    // (As FileSys::Patch::ApplyIpsPatch reads it)
+    std::vector<Stretch> stretches;
+    if (ips.size() < 8 || !std::equal(ips.begin(), ips.begin() + 5, "PATCH")) {
+        return stretches;
+    }
+    std::size_t cursor = 5;
+    const std::size_t end = ips.size() - 3;
+    while (cursor + 5 <= ips.size() && cursor < end) {
+        if (ips[cursor] == 'E' && ips[cursor + 1] == 'O' && ips[cursor + 2] == 'F') {
+            break;
+        }
+        const u32 offset = ips[cursor] << 16 | ips[cursor + 1] << 8 | ips[cursor + 2];
+        u32 length = ips[cursor + 3] << 8 | ips[cursor + 4];
+        if (length == 0) {
+            // (One value so many times)
+            if (cursor + 8 > ips.size()) {
+                break;
+            }
+            length = ips[cursor + 5] << 8 | ips[cursor + 6];
+            cursor += 8;
+        } else {
+            cursor += 5 + length;
+        }
+        stretches.emplace_back(offset, length);
+    }
+    return stretches;
+}
+
 void Keep(u64 program_id, const std::array<Segment, 3>& segments, std::vector<u8> made,
-          std::vector<u8> cartridge, u32 own_data_size, std::string patch) {
+          std::vector<u8> cartridge, u32 own_data_size, std::string patch,
+          std::vector<Stretch> written) {
     std::scoped_lock lock{mutex};
     kept = Kept{
         .program_id = program_id,
@@ -73,6 +111,7 @@ void Keep(u64 program_id, const std::array<Segment, 3>& segments, std::vector<u8
         .cartridge = std::move(cartridge),
         .own_data_size = own_data_size,
         .patch = std::move(patch),
+        .written = std::move(written),
     };
 }
 
@@ -135,22 +174,90 @@ void Restore(Core::System& system) {
         mapped = data.size - state_data_size;
     }
 
-    // Text and read-only data as this boot made them: the game never writes them
+    // Text and read-only data. What this boot's patch writes is made as this boot made it, all
+    // of it: a patch keeps code of its own in the empty end of a segment and values among that
+    // code that it changes as it runs, and with only some of its bytes set the code of one
+    // version is left mixed with what another left there. Outside it, what the patch of the
+    // boot that saved the state wrote is taken out again where the game has left it so. The
+    // rest stays as the state has it: a game writes its own code as it runs (one that links
+    // modules into itself at run time has hundreds of its branches set to where they landed,
+    // and with the code as a boot begins with they lead nowhere: with all of this boot's code
+    // put over the state's, Pokemon Omega Ruby and Ultra Moon stopped with a panic right after
+    // any state was loaded), and that is the game's state like the rest of its memory.
+    const auto started_as = [&state](std::size_t at) -> u8 {
+        return at < state.memory.size() ? state.memory[at] : 0;
+    };
+    const std::size_t code_end =
+        std::min(kept.made.size(), std::max(text.offset + text.size, ro.offset + ro.size));
+    std::vector<u8> ours(code_end, 0);
+    if (!kept.written.empty()) {
+        for (const auto& [offset, size] : kept.written) {
+            for (std::size_t at = offset; at < std::min<std::size_t>(offset + size, code_end);
+                 at++) {
+                ours[at] = 1;
+            }
+        }
+    } else {
+        // (The stretches are not known: the words that differ from the cartridge's, and the
+        // zero bytes of the cartridge between two of them, a patch's own code among the
+        // emptiness it was put into)
+        std::size_t last = code_end;
+        for (std::size_t at = 0; at < code_end; at++) {
+            const u8 cartridge = at < kept.cartridge.size() ? kept.cartridge[at] : 0;
+            if (kept.made[at] == cartridge) {
+                continue;
+            }
+            const std::size_t word = at & ~std::size_t{3};
+            if (last != code_end && word > last && word - last <= MAX_PATCH_GAP &&
+                std::all_of(kept.cartridge.begin() + std::min(last, kept.cartridge.size()),
+                            kept.cartridge.begin() + std::min(word, kept.cartridge.size()),
+                            [](u8 byte) { return byte == 0; })) {
+                std::fill(ours.begin() + last, ours.begin() + word, 1);
+            }
+            last = std::min(word + 4, code_end);
+            std::fill(ours.begin() + word, ours.begin() + last, 1);
+        }
+    }
     std::vector<std::pair<VAddr, u32>> rewritten;
     std::size_t rewritten_bytes = 0;
+    std::size_t own_bytes = 0;
+    std::size_t own_places = 0;
+    std::string own_where;
     std::vector<u8> current;
     for (const Segment* segment : {&text, &ro}) {
         current.resize(segment->size);
         memory.ReadBlock(*process, segment->addr, current.data(), segment->size);
         const u8* want = kept.made.data() + segment->offset;
+        const auto to_write = [&](u32 i) {
+            const std::size_t at = segment->offset + i;
+            if (at < code_end && ours[at] != 0) {
+                return current[i] != want[i];
+            }
+            const u8 started = started_as(at);
+            return want[i] != started && current[i] == started;
+        };
+        bool in_own_place = false;
         u32 i = 0;
         while (i < segment->size) {
-            if (current[i] == want[i]) {
+            if (!to_write(i)) {
+                // What the game wrote itself, outside this boot's patch
+                const std::size_t at = segment->offset + i;
+                const bool own =
+                    !(at < code_end && ours[at] != 0) && current[i] != started_as(at);
+                if (own) {
+                    own_bytes++;
+                    if (!in_own_place && own_places < MAX_PLACES_TOLD) {
+                        own_where += fmt::format(" {:08X}", segment->addr + i);
+                    }
+                    own_places += in_own_place ? 0 : 1;
+                }
+                in_own_place = own;
                 i++;
                 continue;
             }
+            in_own_place = false;
             u32 end = i + 1;
-            while (end < segment->size && current[end] != want[end]) {
+            while (end < segment->size && to_write(end)) {
                 end++;
             }
             memory.WriteBlock(*process, segment->addr + i, want + i, end - i);
@@ -159,6 +266,8 @@ void Restore(Core::System& system) {
             i = end;
         }
     }
+
+    const std::size_t code_places = rewritten.size();
 
     // Of the writable data: what this boot's patches set, and what the state's boot's patches
     // set that this boot's did not, where the game still has the value it started with
@@ -179,11 +288,21 @@ void Restore(Core::System& system) {
         data_bytes++;
     }
 
-    // Where the code changed, the mod's own memory starts anew, as at a boot: what an older
-    // version of it, or another mod, left there would be read the wrong way
-    if (rewritten_bytes != 0 && data.size > kept.own_data_size) {
-        const std::vector<u8> zeros(data.size - kept.own_data_size, 0);
-        memory.WriteBlock(*process, data.addr + kept.own_data_size, zeros.data(), zeros.size());
+    // Where the code changed, or its memory is new, the mod's own memory starts as this boot
+    // made it: what an older version of it, or another mod, left there would be read the wrong
+    // way. As this boot made it, which is not empty: a patch puts its own code there where the
+    // game's has no room for it, and left as mapped the game's calls into it ran through empty
+    // memory to its end (Fire Emblem: Awakening with its frame-rate mod chosen after the state
+    // was saved).
+    if ((rewritten_bytes != 0 || mapped != 0) && data.size > kept.own_data_size) {
+        const std::size_t from = data.offset + kept.own_data_size;
+        std::vector<u8> own(data.size - kept.own_data_size, 0);
+        if (from < kept.made.size()) {
+            std::copy_n(kept.made.begin() + from, std::min(own.size(), kept.made.size() - from),
+                        own.begin());
+        }
+        memory.WriteBlock(*process, data.addr + kept.own_data_size, own.data(), own.size());
+        rewritten.emplace_back(data.addr + kept.own_data_size, static_cast<u32>(own.size()));
     }
 
     // The process's code set as this boot's, for states saved from here on
@@ -198,16 +317,22 @@ void Restore(Core::System& system) {
         }
     }
 
+    // (What the game wrote into its code itself stays as the state has it)
+    const std::string own_note =
+        own_bytes == 0 ? std::string{}
+                       : fmt::format("; {} bytes of code in {} places outside the patch that the "
+                                     "game wrote itself are left as they are (the first at{})",
+                                     own_bytes, own_places, own_where);
     if (rewritten_bytes == 0 && data_bytes == 0 && mapped == 0) {
-        LOG_INFO(Loader, "Save state: the game's code is this boot's ({})",
-                 kept.patch.empty() ? "no patch" : kept.patch);
+        LOG_INFO(Loader, "Save state: the game's code is this boot's ({}){}",
+                 kept.patch.empty() ? "no patch" : kept.patch, own_note);
         return;
     }
     LOG_INFO(Loader,
              "Save state: the game's code made as this boot made it ({}): {} bytes of code in {} "
-             "places rewritten, {} bytes of data, {} bytes of memory mapped for the mod",
-             kept.patch.empty() ? "no patch" : kept.patch, rewritten_bytes, rewritten.size(),
-             data_bytes, mapped);
+             "places rewritten, {} bytes of data, {} bytes of memory mapped for the mod{}",
+             kept.patch.empty() ? "no patch" : kept.patch, rewritten_bytes, code_places,
+             data_bytes, mapped, own_note);
 }
 
 } // namespace Loader::BootCode

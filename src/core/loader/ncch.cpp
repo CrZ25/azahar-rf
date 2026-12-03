@@ -207,7 +207,9 @@ ResultStatus AppLoader_NCCH::LoadExec(std::shared_ptr<Kernel::Process>& process)
                            overlay_ncch->exheader_header.codeset_info.data.num_max_pages *
                                    Memory::CITRA_PAGE_SIZE +
                                own_bss_pages,
-                           std::move(patch));
+                           std::move(patch),
+                           mod.ips.empty() ? std::vector<BootCode::Stretch>{}
+                                           : BootCode::IpsStretches(mod.ips));
         }
 
         codeset->entrypoint = codeset->CodeSegment().addr;
