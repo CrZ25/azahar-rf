@@ -526,11 +526,9 @@ class EmulationActivity : AppCompatActivity() {
 
     val openImageLauncher =
         registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { result: Uri? ->
-            if (result == null) {
-                return@registerForActivityResult
-            }
-
-            onFilePickerResult(result.toString())
+            // (Also where the picker was left without a picture: the emulation thread waits for
+            // the answer, StillImageCameraHelper.openFilePicker)
+            onFilePickerResult(result?.toString())
         }
 
     companion object {

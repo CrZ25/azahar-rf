@@ -2,10 +2,10 @@
 // Licensed under GPLv2 or any later version
 // Refer to the misc/licenses/gplv2.txt file included.
 
+#include <mutex>
 #include <android/bitmap.h>
 #include <libyuv.h>
 #include "common/logging/log.h"
-#include "core/frontend/camera/blank_camera.h"
 #include "jni/camera/still_image_camera.h"
 
 static jclass s_still_image_camera_helper_class;
@@ -28,19 +28,43 @@ void CleanupJNI(JNIEnv* env) {
     env->DeleteGlobalRef(s_still_image_camera_helper_class);
 }
 
-Interface::Interface(SharedGlobalRef<jstring> path_, const Service::CAM::Flip& flip)
-    : path(std::move(path_)) {
+namespace {
+/// Guards the factory's choice (a capture may start on the thread of a capture task)
+std::mutex choice_mutex;
+} // Anonymous namespace
+
+Interface::Interface(const Service::CAM::Flip& flip) {
     mirror = base_mirror =
         flip == Service::CAM::Flip::Horizontal || flip == Service::CAM::Flip::Reverse;
     invert = base_invert =
         flip == Service::CAM::Flip::Vertical || flip == Service::CAM::Flip::Reverse;
+    std::scoped_lock lock{choice_mutex};
+    Factory::cameras++;
+    // (the picture another camera of this kind was given, if any)
+    path = Factory::last_path;
 }
 
 Interface::~Interface() {
-    Factory::last_path.reset();
+    std::scoped_lock lock{choice_mutex};
+    if (--Factory::cameras == 0) {
+        // The game is through with the camera: the next time it starts one, the user is asked
+        // anew. (While one camera stands in for another, as when the driver is started again
+        // or the settings change, the choice stays.)
+        Factory::last_path.reset();
+        Factory::declined = false;
+    }
 }
 
 void Interface::StartCapture() {
+    opened = false;
+    image.clear();
+    if (path == nullptr) {
+        path = Factory::PathForCapture();
+    }
+    if (path == nullptr) {
+        // No picture chosen: black frames (ReceiveFrame)
+        return;
+    }
     JNIEnv* env = IDCache::GetEnvForThread();
     jobject bitmap =
         env->CallStaticObjectMethod(s_still_image_camera_helper_class, s_load_image_from_file,
@@ -111,6 +135,13 @@ void Interface::SetFormat(Service::CAM::OutputFormat format_) {
 }
 
 std::vector<u16> Interface::ReceiveFrame() {
+    if (image.empty()) {
+        // No picture (none chosen, or it could not be read): a black frame of the size asked
+        // for, as a blank camera gives (0x8000 twice is two black pixels in YUV422). The game
+        // copies as many bytes as it asked for.
+        return std::vector<u16>(std::size_t{resolution.width} * resolution.height,
+                                format == Service::CAM::OutputFormat::RGB565 ? 0 : 0x8000);
+    }
     return image;
 }
 
@@ -119,25 +150,36 @@ bool Interface::IsPreviewAvailable() {
 }
 
 SharedGlobalRef<jstring> Factory::last_path{};
+bool Factory::declined = false;
+int Factory::cameras = 0;
+
+SharedGlobalRef<jstring> Factory::PathForCapture() {
+    {
+        std::scoped_lock lock{choice_mutex};
+        if (last_path != nullptr || declined) {
+            return last_path;
+        }
+    }
+    // The system's chooser opens over the game, and this thread waits for what the user does
+    // there: a picture's path, or null where the chooser is left without one
+    JNIEnv* env = IDCache::GetEnvForThread();
+    jstring path = reinterpret_cast<jstring>(
+        env->CallStaticObjectMethod(s_still_image_camera_helper_class, s_open_file_picker));
+    std::scoped_lock lock{choice_mutex};
+    if (path == nullptr) {
+        LOG_INFO(Service_CAM, "No picture chosen for the camera: it gives black frames until the "
+                              "game starts the camera anew");
+        declined = true;
+        return {};
+    }
+    last_path = NewSharedGlobalRef(path);
+    return last_path;
+}
 
 std::unique_ptr<CameraInterface> Factory::Create(const std::string& config,
                                                  const Service::CAM::Flip& flip) {
-
-    JNIEnv* env = IDCache::GetEnvForThread();
-    if (last_path != nullptr) {
-        return std::make_unique<Interface>(last_path, flip);
-    }
-
-    // Open file picker to get the string
-    jstring path = reinterpret_cast<jstring>(
-        env->CallStaticObjectMethod(s_still_image_camera_helper_class, s_open_file_picker));
-    if (path == nullptr) {
-        return std::make_unique<Camera::BlankCamera>();
-    } else {
-        auto shared_path = NewSharedGlobalRef(path);
-        last_path = shared_path;
-        return std::make_unique<Interface>(std::move(shared_path), flip);
-    }
+    // (Nothing is asked of the user here: see Interface)
+    return std::make_unique<Interface>(flip);
 }
 
 } // namespace Camera::StillImage

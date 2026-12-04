@@ -27,9 +27,12 @@
 #include "common/hitch_tracker.h"
 #include "core/core.h"
 #include "core/core_timing.h"
+#include "core/frontend/camera/factory.h"
+#include "core/frontend/camera/interface.h"
 #include "core/hle/kernel/kernel.h"
 #include "core/hle/kernel/process.h"
 #include "core/hle/kernel/wait_trace.h"
+#include "core/hle/service/cam/cam.h"
 #include "core/loader/loader.h"
 #include "core/memory.h"
 #include "core/movie.h"
@@ -552,6 +555,41 @@ void PollLayoutRequest() {
         }
     }).detach();
 }
+
+/// Does what a game's start of a capture does with a camera that gives a picture of the user's
+/// (the "image" kind, which a device without cameras gets for its own too), when
+/// `debug.azahar.camera_pick` changes to a number above 0: such a camera is started and read
+/// once, here on the emulation thread (made at the first such number, let go when the switch
+/// goes back to 0, as a game keeps its cameras from the driver's start to its end). Where no
+/// picture is chosen yet the system's chooser opens over the game and this thread waits for the
+/// user, as in the game's call: for checking that every way out of the chooser lets the game
+/// go on, and that a chooser left without a picture does not come again for the same camera.
+void PollCameraPickRequest() {
+    static int last_request = 0;
+    static std::unique_ptr<Camera::CameraInterface> camera;
+    char value[PROP_VALUE_MAX]{};
+    const int request =
+        __system_property_get("debug.azahar.camera_pick", value) > 0 ? std::atoi(value) : 0;
+    if (request == last_request) {
+        return;
+    }
+    last_request = request;
+    if (request <= 0) {
+        camera.reset();
+        return;
+    }
+    LOG_INFO(Frontend, "Starting a capture from a picture of the user's on request");
+    if (!camera) {
+        camera = Camera::CreateCamera("image", "", Service::CAM::Flip::NoFlip);
+        camera->SetFormat(Service::CAM::OutputFormat::YUV422);
+        camera->SetResolution(Service::CAM::Resolution{640, 480, 0, 0, 639, 479});
+    }
+    camera->StartCapture();
+    const std::vector<u16> frame = camera->ReceiveFrame();
+    const bool black = std::ranges::all_of(frame, [](u16 pixel) { return pixel == 0x8000; });
+    LOG_INFO(Frontend, "The capture gave a frame of {} pixels, {}; a picture is there: {}",
+             frame.size(), black ? "all black" : "not all black", camera->IsPreviewAvailable());
+}
 #endif
 
 } // Anonymous namespace
@@ -572,6 +610,7 @@ void EmuWindow_Android::ReportFrameWork() {
     PollMemDumpRequest();
     PollReapplyRequest();
     PollLayoutRequest();
+    PollCameraPickRequest();
 #endif
     auto& system = Core::System::GetInstance();
     if (!system.perf_stats) {

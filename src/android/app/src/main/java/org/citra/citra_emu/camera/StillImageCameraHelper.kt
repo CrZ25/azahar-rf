@@ -19,35 +19,52 @@ import org.citra.citra_emu.NativeLibrary
 object StillImageCameraHelper {
     private val filePickerLock = Object()
     private var filePickerPath: String? = null
+    private var filePickerDone = false
 
-    // Opens file picker for camera.
+    // Opens file picker for camera, and waits for what the user does there: the picture's
+    // path, or null where the picker is left without one (the emulation thread waits here:
+    // every way out of the picker has to end the wait, or the game stands still for good).
     @Suppress("unused")
     @Keep
     @JvmStatic
     fun openFilePicker(): String? {
-        val emulationActivity = NativeLibrary.sEmulationActivity.get()
+        val emulationActivity = NativeLibrary.sEmulationActivity.get() ?: return null
+        synchronized(filePickerLock) {
+            filePickerPath = null
+            filePickerDone = false
+        }
 
         // At this point, we are assuming that we already have permissions as they are
         // needed to launch a game
-        emulationActivity!!.runOnUiThread {
-            val request = PickVisualMediaRequest.Builder()
-                .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly).build()
-            emulationActivity.openImageLauncher.launch(request)
-        }
-        synchronized(filePickerLock) {
+        emulationActivity.runOnUiThread {
             try {
-                filePickerLock.wait()
-            } catch (ignored: InterruptedException) {
+                val request = PickVisualMediaRequest.Builder()
+                    .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly).build()
+                emulationActivity.openImageLauncher.launch(request)
+            } catch (e: Exception) {
+                // (no picker on this system, or the activity is on its way out)
+                onFilePickerResult(null)
             }
         }
-        return filePickerPath
+        synchronized(filePickerLock) {
+            while (!filePickerDone) {
+                try {
+                    filePickerLock.wait()
+                } catch (ignored: InterruptedException) {
+                }
+            }
+            return filePickerPath
+        }
     }
 
-    // Called from EmulationActivity.
+    // Called from EmulationActivity with the picture chosen, or null if none was.
     @JvmStatic
-    fun onFilePickerResult(result: String) {
-        filePickerPath = result
-        synchronized(filePickerLock) { filePickerLock.notifyAll() }
+    fun onFilePickerResult(result: String?) {
+        synchronized(filePickerLock) {
+            filePickerPath = result
+            filePickerDone = true
+            filePickerLock.notifyAll()
+        }
     }
 
     // Blocking call. Load image from file and crop/resize it to fit in width x height.
