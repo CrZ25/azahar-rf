@@ -6,7 +6,9 @@ package org.citra.citra_emu.features.settings.utils
 
 import android.content.Context
 import android.net.Uri
+import androidx.core.content.edit
 import androidx.documentfile.provider.DocumentFile
+import androidx.preference.PreferenceManager
 import java.io.BufferedReader
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -306,6 +308,84 @@ object SettingsFile {
 
     fun deletePerAppFile(gameId: String?) {
         if (gameId != null) findPerAppSettingsFile(gameId)?.delete()
+    }
+
+    private const val PREF_NATIVE_EXECUTION_RESET = "NativeExecution_ResetToOff"
+
+    /**
+     * Switches native code execution off once where it is stored as on: in the global settings
+     * file and in every game's own. The builds that brought the setting had it on unless
+     * switched off, and a game came out wrong with it (Asphalt 3D); it is off unless switched
+     * on now, and a device that has it stored as on (the switch was set there) starts from off
+     * as well. Done the first time a build with this in it gets to its settings, and
+     * remembered: after that the switch is the user's again.
+     *
+     * To be called with the global settings loaded into [settings], before the core reads the
+     * files for a game: what is stored is taken out of the files and of [settings], a game's
+     * own value that [settings] may hold with them.
+     */
+    fun resetNativeExecutionOnce(settings: CitraSettings) {
+        val preferences =
+            PreferenceManager.getDefaultSharedPreferences(CitraApplication.appContext)
+        if (preferences.getBoolean(PREF_NATIVE_EXECUTION_RESET, false)) {
+            return
+        }
+        val setting = BooleanSetting.USE_NATIVE_EXECUTION
+        try {
+            var cleared = 0
+            if (settings.getGlobalOrNull(setting) == true) {
+                settings.clearGlobal(setting)
+                writeSingleSettingToFile(getSettingsFile(FILE_NAME_CONFIG), setting, null)
+                cleared++
+            }
+            settings.clearOverride(setting)
+            val root =
+                DocumentFile.fromTreeUri(CitraApplication.appContext, Uri.parse(userDirectory))
+            val customDir = root?.findFile(FILE_NAME_CONFIG)?.findFile(CUSTOM_DIR_NAME_CONFIG)
+            for (file in customDir?.listFiles() ?: emptyArray()) {
+                if (file.isFile && file.name?.endsWith(".ini") == true &&
+                    removeSettingFromFile(file, setting)
+                ) {
+                    cleared++
+                }
+            }
+            preferences.edit { putBoolean(PREF_NATIVE_EXECUTION_RESET, true) }
+            Log.info(
+                "[SettingsFile] Native code execution: switched off once where it was stored " +
+                    "as on ($cleared settings files changed)"
+            )
+        } catch (e: Exception) {
+            // (not remembered as done: tried again at the next start)
+            Log.error("[SettingsFile] Native code execution could not be reset: ${e.message}")
+        }
+    }
+
+    /**
+     * Takes a setting out of a game's own settings file, and the file away with it if that was
+     * all it held. Returns whether the file had the setting with a value.
+     */
+    private fun removeSettingFromFile(ini: DocumentFile, setting: AbstractSetting<*>): Boolean {
+        val context: Context = CitraApplication.appContext
+        val inputStream = context.contentResolver.openInputStream(ini.uri) ?: return false
+        val writer = Wini(inputStream)
+        inputStream.close()
+        val section = writer[setting.section] ?: return false
+        if (section[setting.key].isNullOrEmpty()) {
+            return false
+        }
+        section.remove(setting.key)
+        if (section.isEmpty()) {
+            writer.remove(section)
+        }
+        if (writer.isEmpty()) {
+            ini.delete()
+            return true
+        }
+        val outputStream = context.contentResolver.openOutputStream(ini.uri, "wt")
+        writer.store(outputStream)
+        outputStream?.flush()
+        outputStream?.close()
+        return true
     }
 
     fun deletePerAppSettingsDirectory() {

@@ -226,6 +226,9 @@ class EmulationActivity : AppCompatActivity() {
         if (CitraSettings.activeSettings.getAllGlobal().isEmpty()) {
             SettingsFile.loadGlobalSettings(CitraSettings.activeSettings)
         }
+        // (a game started straight from a launcher never passes the main screen: here too,
+        // before the game's own settings are read and before the core reads any for it)
+        SettingsFile.resetNativeExecutionOnce(CitraSettings.activeSettings)
         val gameId = if (game == null ||
             game.titleId == 0L
         ) {
