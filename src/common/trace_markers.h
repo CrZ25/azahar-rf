@@ -652,6 +652,24 @@ enum Experiment6 : std::uint32_t {
     /// everything it reads, whatever becomes of what it writes
     /// (VideoCore::FrameLiveness::ShouldAllowDraw). Looked at with every such draw.
     LegacyForcedDrawsShown = 4096,
+    /// Vulkan, a checking aid: every render pass is written to the log as it begins and ends
+    /// (its framebuffer, the images it draws to, whether it clears or loads them), and with it
+    /// every clear that is held back for a pass or carried out on its own, every image a surface
+    /// leaves for another, and the image each screen is shown from: lines that begin "PassLog:"
+    /// (Vulkan::RenderManager). For telling whether a wrong picture was asked for or was made
+    /// of the right commands. Looked at with every pass.
+    PassLog = 8192,
+    /// Vulkan, checking aids for a clear that a render pass does as it begins: just before such
+    /// a pass, its colour image is cleared to magenta (the first) and its depth image to the
+    /// nearest depth (the second), each as a clear by itself. Where the pass's own clear is
+    /// carried out neither is seen; where it is lost, the picture is magenta, or nothing of the
+    /// scene is drawn (Vulkan::RenderManager::BeginRendering).
+    MarkColourBeforePassClear = 65536,
+    MarkDepthBeforePassClear = 131072,
+    /// Vulkan: a render pass that takes a clear as its own keeps it however little it then
+    /// draws, as before, and does not get it as a command in front of it
+    /// (Vulkan::RenderManager::SMALL_CLEARED_PASS_DRAWS)
+    LegacySmallPassClears = 524288,
 };
 
 /// A hold-up of the emulation asked for through `debug.azahar.stall`, as

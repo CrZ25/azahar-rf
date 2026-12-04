@@ -694,6 +694,12 @@ bool TextureRuntime::ClearTexture(Surface& surface, const VideoCore::TextureClea
     }
     const auto carry_out_or_defer = [&](std::function<void()>&& carry_out) {
         if (!defer) {
+            if ((Common::TraceMarkers::Experiments6() & Common::TraceMarkers::PassLog) != 0)
+                [[unlikely]] {
+                LOG_INFO(Render_Vulkan, "PassLog: a clear of image {:X} (surface @{:08X}) at once",
+                         reinterpret_cast<u64>(static_cast<VkImage>(surface.RawImage())),
+                         surface.addr);
+            }
             carry_out();
             return;
         }
@@ -2903,6 +2909,15 @@ bool Surface::HandOver(const Common::Rectangle<u32>& rect) {
     std::swap(image_slot, other->slot);
     // (`other` is the image the surface was in from here on)
     other->users = runtime.HoldBlitsReading(serial.value, other);
+    if ((Common::TraceMarkers::Experiments6() & Common::TraceMarkers::PassLog) != 0) [[unlikely]] {
+        LOG_INFO(Render_Vulkan,
+                 "PassLog: surface @{:08X} leaves image {:X} to {} blits and goes on in {} image "
+                 "{:X} ({} images held)",
+                 addr, reinterpret_cast<u64>(static_cast<VkImage>(other->handle.image)),
+                 other->users, made ? "a new" : "the kept",
+                 reinterpret_cast<u64>(static_cast<VkImage>(handles[current].image)),
+                 held_images.size());
+    }
     for (const Box& piece : pieces) {
         lazy_parts.push_back(LazyPart{piece.x0, piece.y0, piece.x1, piece.y1, other});
         other->users++;

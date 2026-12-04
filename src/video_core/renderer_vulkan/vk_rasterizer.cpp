@@ -3612,6 +3612,14 @@ bool RasterizerVulkan::AccelerateDisplay(const Pica::FramebufferConfig& config,
         screen_info.image_height = shown->height;
         screen_info.image = shown->image;
         screen_info.format = shown->format;
+        if ((Common::TraceMarkers::Experiments6() & Common::TraceMarkers::PassLog) != 0)
+            [[unlikely]] {
+            LOG_INFO(Render_Vulkan,
+                     "PassLog: screen buffer @{:08X} shown from image {:X} (the picture's own, its "
+                     "copy waits), frame {}",
+                     framebuffer_addr,
+                     reinterpret_cast<u64>(static_cast<VkImage>(shown->image)), frame_count);
+        }
         return true;
     }
     const u32 scaled_width = src_surface.GetScaledWidth();
@@ -3626,6 +3634,12 @@ bool RasterizerVulkan::AccelerateDisplay(const Pica::FramebufferConfig& config,
     screen_info.image_height = scaled_height;
     screen_info.image = src_surface.Image();
     screen_info.format = src_surface.traits.native;
+    if ((Common::TraceMarkers::Experiments6() & Common::TraceMarkers::PassLog) != 0) [[unlikely]] {
+        LOG_INFO(Render_Vulkan,
+                 "PassLog: screen buffer @{:08X} shown from image {:X} (its surface's), frame {}",
+                 framebuffer_addr,
+                 reinterpret_cast<u64>(static_cast<VkImage>(src_surface.Image())), frame_count);
+    }
 
     return true;
 }

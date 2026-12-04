@@ -3153,6 +3153,14 @@ SurfaceId RasterizerCache<T>::CreateSurface(const SurfaceParams& params,
         }
         // If a matching texture was found in the deletion queue, recycle it.
         if (it != sentenced.end()) {
+            if ((Common::TraceMarkers::Experiments6() & Common::TraceMarkers::PassLog) != 0)
+                [[unlikely]] {
+                LOG_INFO(HW_GPU,
+                         "PassLog: a surface @{:08X} {}x{} takes over one given up at tick {} (the "
+                         "GPU is through with ticks below {})",
+                         params.addr, params.width, params.height, it->last_used_tick,
+                         resource_free_tick);
+            }
             const SurfaceId surface_id = it->surface_id;
             sentenced.erase(it);
             return surface_id;
