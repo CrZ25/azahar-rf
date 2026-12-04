@@ -2,6 +2,12 @@
 // Licensed under GPLv2 or any later version
 // Refer to the misc/licenses/gplv2.txt file included.
 
+#include <array>
+#include <cstddef>
+#include <cstring>
+#include <optional>
+#include <string>
+#include <vector>
 #include <boost/serialization/shared_ptr.hpp>
 #include <boost/serialization/unique_ptr.hpp>
 #include <cryptopp/base64.h>
@@ -613,12 +619,25 @@ void Module::Interface::SetData(Kernel::HLERequestContext& ctx) {
         }
     }
 
+    // With nothing handed over and option 0 the service makes the index of the title's outbox
+    // anew. A program asks for that when it opens the index and finds it empty, or not in order
+    // (no 'gg', or a count that does not go with the file's size), and then opens it again:
+    // the SDK's reader of the index does so by calling itself. Answered with success and no
+    // index made, that never ended. (Ridge Racer 3D on "New Game", the first time it makes its
+    // StreetPass box: 570 rounds, each one deeper, until the main thread's 24 KiB of stack
+    // were used up and the game went down with a fatal error.)
+    Result result = ResultSuccess;
+    if (option == 0 && buffer_size == 0) {
+        result = cecd->RebuildOutboxIndex(ncch_program_id);
+    }
+
     IPC::RequestBuilder rb = rp.MakeBuilder(1, 2);
-    rb.Push(ResultSuccess);
+    rb.Push(result);
     rb.PushMappedBuffer(read_buffer);
 
-    LOG_DEBUG(Service_CECD, "called, ncch_program_id={:#010x}, buffer_size={:#x}, option={:#x}",
-              ncch_program_id, buffer_size, option);
+    LOG_DEBUG(Service_CECD,
+              "called, ncch_program_id={:#010x}, buffer_size={:#x}, option={:#x}, result={:#010x}",
+              ncch_program_id, buffer_size, option, result.raw);
 }
 
 void Module::Interface::ReadData(Kernel::HLERequestContext& ctx) {
@@ -1377,6 +1396,107 @@ void Module::CheckAndUpdateFile(const CecDataPathType path_type, const u32 ncch_
     default: {
     }
     }
+}
+
+std::optional<std::vector<u8>> Module::BuildOutboxIndex(u32 ncch_program_id) const {
+    const std::string outbox_path =
+        GetCecDataPathTypeAsString(CecDataPathType::OutboxDir, ncch_program_id);
+    auto dir_result = cecd_system_save_data_archive->OpenDirectory(FileSys::Path(outbox_path));
+    if (dir_result.Failed()) {
+        return std::nullopt;
+    }
+    FileSys::Mode read_mode;
+    read_mode.read_flag.Assign(1);
+
+    // No more messages than the outbox takes, by its own info: a program reads the index into
+    // a buffer it made for that many (99 where the info is not to be read; a box's outbox has
+    // no more)
+    u32 max_messages = 99;
+    auto info_result = cecd_system_save_data_archive->OpenFile(
+        FileSys::Path(GetCecDataPathTypeAsString(CecDataPathType::OutboxInfo, ncch_program_id)),
+        read_mode);
+    if (info_result.Succeeded()) {
+        auto info = std::move(info_result).Unwrap();
+        CecBoxInfoHeader info_header = {};
+        if (info->GetSize() >= sizeof(info_header) &&
+            info->Read(0, sizeof(info_header), reinterpret_cast<u8*>(&info_header))
+                    .ValueOr(0) == sizeof(info_header) &&
+            info_header.magic == 0x6262 && info_header.max_message_num != 0) {
+            max_messages = info_header.max_message_num;
+        }
+        info->Close();
+    }
+
+    auto directory = std::move(dir_result).Unwrap();
+    std::vector<u8> index(sizeof(CecOBIndexHeader));
+    u32 message_num = 0;
+    constexpr u32 entries_at_once = 32;
+    std::vector<FileSys::Entry> entries(entries_at_once);
+    for (bool more = true; more && message_num < max_messages;) {
+        const u32 entry_count = directory->Read(entries_at_once, entries.data());
+        more = entry_count == entries_at_once;
+        for (u32 i = 0; i < entry_count && message_num < max_messages; i++) {
+            // (the box's info and the index itself are in the directory with the messages)
+            const std::string file_name =
+                Common::UTF16ToUTF8(std::u16string(entries[i].filename));
+            if (entries[i].is_directory || file_name == "BoxInfo_____" ||
+                file_name == "OBIndex_____") {
+                continue;
+            }
+            auto message_result = cecd_system_save_data_archive->OpenFile(
+                FileSys::Path(outbox_path + "/" + file_name), read_mode);
+            if (message_result.Failed()) {
+                continue;
+            }
+            auto message = std::move(message_result).Unwrap();
+            std::array<u8, 8> message_id = {};
+            constexpr std::size_t id_offset = offsetof(CecMessageHeader, message_id);
+            const bool has_id =
+                message->GetSize() >= id_offset + message_id.size() &&
+                message->Read(id_offset, message_id.size(), message_id.data()).ValueOr(0) ==
+                    message_id.size();
+            message->Close();
+            if (has_id) {
+                index.insert(index.end(), message_id.begin(), message_id.end());
+                message_num++;
+            }
+        }
+    }
+    directory->Close();
+
+    CecOBIndexHeader obindex_header = {};
+    obindex_header.magic = 0x6767; // 'gg'
+    obindex_header.message_num = message_num;
+    std::memcpy(index.data(), &obindex_header, sizeof(CecOBIndexHeader));
+    return index;
+}
+
+Result Module::RebuildOutboxIndex(u32 ncch_program_id) {
+    const Result no_outbox(ErrorDescription::NoData, ErrorModule::CEC, ErrorSummary::NotFound,
+                           ErrorLevel::Status);
+    const auto index = BuildOutboxIndex(ncch_program_id);
+    if (!index) {
+        return no_outbox;
+    }
+    FileSys::Mode mode;
+    mode.write_flag.Assign(1);
+    mode.create_flag.Assign(1);
+    auto file_result = cecd_system_save_data_archive->OpenFile(
+        FileSys::Path(GetCecDataPathTypeAsString(CecDataPathType::OutboxIndex, ncch_program_id)),
+        mode);
+    if (file_result.Failed()) {
+        return no_outbox;
+    }
+    auto file = std::move(file_result).Unwrap();
+    // (exactly as long as its count says: a program holds the two against each other)
+    if (file->GetSize() != index->size()) {
+        file->SetSize(index->size());
+    }
+    file->Write(0, index->size(), true, false, index->data());
+    file->Close();
+    LOG_DEBUG(Service_CECD, "Outbox index of {:#010x} made anew: {} bytes", ncch_program_id,
+              index->size());
+    return ResultSuccess;
 }
 
 Module::SessionData::SessionData() {}

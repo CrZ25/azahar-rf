@@ -5,7 +5,9 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <span>
+#include <vector>
 #include "common/bit_field.h"
 #include "common/common_funcs.h"
 #include "core/hle/kernel/event.h"
@@ -430,14 +432,17 @@ public:
          *  Inputs:
          *      0 : Header Code[0x000900C2]
          *      1 : NCCH Program ID
-         *      2 : Path type
-         *      3 : bool is_outbox
+         *      2 : Buffer size
+         *      3 : Option. 0 with no buffer: the index of the title's outbox is made anew from
+         *          the messages the outbox holds (a program asks for that when it finds the
+         *          index empty or not in order, and then reads it again); 2 with a buffer: the
+         *          buffer is the outbox's index
          *      4 : Descriptor for mapping a read-only buffer in the target process
-         *      5 : Message ID address
+         *      5 : Buffer address
          *  Outputs:
          *      1 : Result of function, 0 on success, otherwise error code
          *      2 : Descriptor for mapping a read-only buffer in the target process
-         *      3 : Message ID address
+         *      3 : Buffer address
          */
         void SetData(Kernel::HLERequestContext& ctx);
 
@@ -621,6 +626,16 @@ private:
 
     void CheckAndUpdateFile(const CecDataPathType path_type, const u32 ncch_program_id,
                             std::vector<u8>& file_buffer);
+
+    /// What the index of a title's outbox holds for the messages that are in the outbox now:
+    /// 'gg', how many they are, and each one's id (the eight bytes 0x20 into its file), for as
+    /// many messages as the outbox's own info says it takes at the most. Nothing where the
+    /// title has no outbox.
+    std::optional<std::vector<u8>> BuildOutboxIndex(u32 ncch_program_id) const;
+
+    /// Writes that index into the title's outbox, in place of the one that is there. An error
+    /// where the title has no outbox.
+    Result RebuildOutboxIndex(u32 ncch_program_id);
 
     std::unique_ptr<FileSys::ArchiveBackend> cecd_system_save_data_archive;
 
