@@ -6,8 +6,10 @@
 #include <memory>
 #include <ranges>
 #include <sstream>
+#include <string>
 #include <unordered_map>
 #include <INIReader.h>
+#include <sys/system_properties.h>
 #include "common/file_util.h"
 #include "common/logging/backend.h"
 #include "common/logging/log.h"
@@ -368,8 +370,16 @@ void Config::ReadValues() {
     Common::Log::Filter filter;
 #ifdef CITRA_ENABLE_TRACE_MARKERS
     // A profiling build is there for its log, which people send in: nothing set on the device
-    // may thin it out
-    filter.ParseFilterString("*:Info");
+    // may thin it out. A test may ask for more of it: what `debug.azahar.log_more` holds when
+    // the settings are read is put behind that (say "Service.CECD:Debug", for a service's
+    // calls and what each was answered).
+    std::string wanted = "*:Info";
+    char more[PROP_VALUE_MAX]{};
+    if (__system_property_get("debug.azahar.log_more", more) > 0) {
+        wanted += ' ';
+        wanted += more;
+    }
+    filter.ParseFilterString(wanted);
     Common::Log::SetGlobalFilter(filter);
     Common::Log::SetRegexFilter("");
 #else
