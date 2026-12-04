@@ -320,26 +320,6 @@ private:
     /// What ends the pass that is open, where whoever ends it says (for the log of a miss)
     const char* pass_ends_because{};
 
-    /// A pass that begins with clears and then draws next to nothing: the clears are carried
-    /// out in front of it after all, as commands of their own, and it begins by loading. A GPU
-    /// that renders in tiles clears every tile of such a pass and stores every tile, for the
-    /// few a draw went into; with the clears done first it loads and stores those few. And on
-    /// the Adreno 722 the parts of a tile that nothing draws into are sometimes not written
-    /// when the tile is stored, where another context interrupts the pass (the system
-    /// compositor, at every refresh): the target keeps what it held there. Dead or Alive:
-    /// Dimensions clears its scene and draws the character alone in its first command list,
-    /// 13 draws, and where that list ended as a pass of its own the picture of some frames
-    /// before showed through beside her, in about one run of a cutscene in three. The pass's
-    /// commands are held until it ends (BeginPass), so how much it drew is known when its
-    /// beginning is recorded. The clears it took (BeginRendering) are kept with it for that,
-    /// and the render passes it then begins with: those attachments loaded, with and without
-    /// the depth store. Off with `debug.azahar.experiment6` 524288.
-    static constexpr u32 SMALL_CLEARED_PASS_DRAWS = 32;
-    using ClearList = boost::container::static_vector<DeferredClear, 2>;
-    ClearList pass_clears, next_clears;
-    vk::RenderPass pass_loading{}, pass_loading_without_depth_store{};
-    vk::RenderPass next_loading{}, next_loading_without_depth_store{};
-
     /// A pass the game leaves for other targets and comes back to. Games draw a picture, turn
     /// to small targets for an effect that is laid over it (a glow worked out in a chain of
     /// them) and then go on drawing into the picture. Each time a pass is ended a GPU that
@@ -376,9 +356,6 @@ private:
         PAddr depth_addr{};
         bool loaded_dropped{};
         ImageList reads;
-        ClearList clears;
-        vk::RenderPass loading{};
-        vk::RenderPass loading_without_depth_store{};
         u64 key{};
         /// Put aside only because its depth may be left unstored (see DepthUse), not because
         /// the game comes back to it: it gives way to a pass that has more to gain from being held

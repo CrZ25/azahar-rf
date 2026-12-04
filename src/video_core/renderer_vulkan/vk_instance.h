@@ -254,6 +254,24 @@ public:
         return own_driver_version;
     }
 
+    /// Whether a render pass that this GPU draws in tiles can lose the clear it begins with:
+    /// an Adreno 722 with Turnip. Where no draw of the pass goes, the target then keeps what it
+    /// held (the picture and the depth of some frames before, in upright stripes four pixels
+    /// wide or in coarse blocks), in some sessions and not in others. Seen where a scene's
+    /// first pass clears and draws on little of its target: Dead or Alive: Dimensions (its
+    /// character alone, 13 draws) and Hyrule Warriors Legends once its top screen had images
+    /// of its own (41 draws; the spin attack shows it, where the picture changes most from one
+    /// frame to the next). Not with every pass drawn direct, and not where the clear is a
+    /// command of its own before the pass. A pass that begins with clears gets them twice
+    /// there: as commands of their own first, so that memory holds the cleared colour and
+    /// depth whatever the tiles then write, and as what its tiles begin from, so that they are
+    /// not loaded (RenderManager::BeginRendering; `debug.azahar.experiment6` 524288 leaves the
+    /// first of the two out, as before).
+    bool LosesTileClears() const {
+        return driver_id == vk::DriverIdKHR::eMesaTurnip && properties.vendorID == 0x5143 &&
+               properties.deviceID == 0x43020100;
+    }
+
     /// Whether the app's own driver says that it draws a pass that reads the target it writes
     /// one primitive at a time, every draw of it (it renders every pass direct, on a GPU
     /// without coherent caches for its framebuffer compression): draws then do not read their

@@ -666,10 +666,11 @@ enum Experiment6 : std::uint32_t {
     /// scene is drawn (Vulkan::RenderManager::BeginRendering).
     MarkColourBeforePassClear = 65536,
     MarkDepthBeforePassClear = 131072,
-    /// Vulkan: a render pass that takes a clear as its own keeps it however little it then
-    /// draws, as before, and does not get it as a command in front of it
-    /// (Vulkan::RenderManager::SMALL_CLEARED_PASS_DRAWS)
-    LegacySmallPassClears = 524288,
+    /// Vulkan: on a GPU whose tiled passes can lose the clear they begin with, a pass's clears
+    /// are not carried out a first time as commands of their own before it, as before
+    /// (Vulkan::Instance::LosesTileClears, Vulkan::RenderManager::BeginRendering). Looked at
+    /// with every pass that begins with clears: for comparing the two in one session.
+    LegacyTileClears = 524288,
 };
 
 /// A hold-up of the emulation asked for through `debug.azahar.stall`, as

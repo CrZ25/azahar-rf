@@ -200,13 +200,22 @@ void RenderManager::BeginRendering(const Framebuffer* framebuffer, Common::Recta
                      (clear.image == attached[0] || clear.image == attached[1]);
         }
         if (usable) {
-            // (Kept with the pass while its commands are held: see SMALL_CLEARED_PASS_DRAWS)
-            next_clears.clear();
-            for (DeferredClear& clear : deferred_clears) {
+            // On a GPU whose tiled passes can lose the clear they begin with, the clear is
+            // also carried out here, as a command of its own before the pass (where clears
+            // that the pass cannot take are carried out): what the pass then fails to write
+            // holds the cleared colour and depth already, and its tiles still begin from the
+            // clear value and are not loaded. See Instance::LosesTileClears.
+            const bool also_first =
+                instance.LosesTileClears() &&
+                (Common::TraceMarkers::Experiments6() & Common::TraceMarkers::LegacyTileClears) ==
+                    0;
+            for (const DeferredClear& clear : deferred_clears) {
                 const u32 index = clear.image == attached[0] ? 0 : 1;
                 cleared[index] = true;
                 clear_values[index] = clear.value;
-                next_clears.push_back(std::move(clear));
+                if (also_first) {
+                    clear.carry_out();
+                }
             }
             deferred_clears.clear();
             render_area = area;
@@ -339,20 +348,6 @@ void RenderManager::BeginRendering(const Framebuffer* framebuffer, Common::Recta
                              is(vk::AttachmentLoadOp::eClear, " colour", " depth"));
             render_pass = GetRenderpassBeginningWith(color, depth, color_load, depth_load,
                                                      store_depth, color_input);
-        }
-        if (cleared[0] || cleared[1]) {
-            // What the pass begins with if its clears are carried out in front of it after all
-            // (EndPass): the attachments they were for are loaded, the others as they are
-            const vk::AttachmentLoadOp color_after =
-                cleared[0] ? vk::AttachmentLoadOp::eLoad : color_load;
-            const vk::AttachmentLoadOp depth_after =
-                cleared[1] ? vk::AttachmentLoadOp::eLoad : depth_load;
-            next_loading = GetRenderpassBeginningWith(color, depth, color_after, depth_after,
-                                                      store_depth, color_input);
-            next_loading_without_depth_store =
-                store_depth ? GetRenderpassBeginningWith(color, depth, color_after, depth_after,
-                                                         false, color_input)
-                            : next_loading;
         }
         if (depth != PixelFormat::Invalid && store_depth && attached[1] &&
             (Common::TraceMarkers::Experiments5() & Common::TraceMarkers::LegacyDepthStores) == 0) {
@@ -508,13 +503,6 @@ void RenderManager::BeginPass(const RenderPass& new_pass) {
     pass_depth_read = false;
     pass_loaded_dropped = std::exchange(next_loads_dropped, false);
     pass_goes_on = false;
-    pass_clears.clear();
-    for (DeferredClear& clear : next_clears) {
-        pass_clears.push_back(std::move(clear));
-    }
-    next_clears.clear();
-    pass_loading = std::exchange(next_loading, nullptr);
-    pass_loading_without_depth_store = std::exchange(next_loading_without_depth_store, nullptr);
     next_depth = nullptr;
     next_depth_index = -1;
     next_without_depth_store = nullptr;
@@ -704,14 +692,6 @@ void RenderManager::SuspendPass() {
         .reads = pass_reads,
         .key = pass_key,
     };
-    suspended.clears.clear();
-    for (DeferredClear& clear : pass_clears) {
-        suspended.clears.push_back(std::move(clear));
-    }
-    pass_clears.clear();
-    suspended.loading = std::exchange(pass_loading, nullptr);
-    suspended.loading_without_depth_store =
-        std::exchange(pass_loading_without_depth_store, nullptr);
     pass_key = 0;
     pass_depth_addr = 0;
     pass_loaded_dropped = false;
@@ -752,14 +732,6 @@ void RenderManager::ResumePass() {
     pass_reads = suspended.reads;
     pass_reads_known = true;
     pass_key = suspended.key;
-    pass_clears.clear();
-    for (DeferredClear& clear : suspended.clears) {
-        pass_clears.push_back(std::move(clear));
-    }
-    suspended.clears.clear();
-    pass_loading = std::exchange(suspended.loading, nullptr);
-    pass_loading_without_depth_store =
-        std::exchange(suspended.loading_without_depth_store, nullptr);
     suspended.active = false;
 }
 
@@ -1084,26 +1056,15 @@ void RenderManager::EndPass() {
     if (!stores_depth) {
         pass_target.loads &= ~4u;
     }
-    // A pass that took clears as its own and then drew next to nothing gets them in front of it
-    // after all, and loads: see SMALL_CLEARED_PASS_DRAWS. Its beginning is not recorded yet.
-    const bool clears_first =
-        pass_held && !pass_clears.empty() && pass_loading &&
-        pass_draws <= SMALL_CLEARED_PASS_DRAWS && pass.do_clear != 0 &&
-        (Common::TraceMarkers::Experiments6() & Common::TraceMarkers::LegacySmallPassClears) == 0;
-    if (clears_first) {
-        pass_target.loads |= 3u;
-    }
-    CITRA_FRAME_DUMP("vk renderpass end{}{}",
+    CITRA_FRAME_DUMP("vk renderpass end{}",
                      may_leave_depth ? stores_depth ? " (held back; its depth is stored)"
                                                     : " (held back; its depth is not stored)"
-                                     : "",
-                     clears_first ? " (its clears go in front of it: it drew little)" : "");
+                                     : "");
     if (PassLogOn()) [[unlikely]] {
-        LOG_INFO(Render_Vulkan, "PassLog: pass ends fb={:X} after {} draws{}{}{}",
+        LOG_INFO(Render_Vulkan, "PassLog: pass ends fb={:X} after {} draws{}{}",
                  reinterpret_cast<uintptr_t>(static_cast<VkFramebuffer>(pass.framebuffer)),
                  pass_draws, pass_held ? ", was held back" : "",
-                 stores_depth ? "" : ", depth not stored",
-                 clears_first ? ", its clears go in front of it" : "");
+                 stores_depth ? "" : ", depth not stored");
     }
     scheduler.Record([this, images = images, aspects = aspects,
                       shadow_rendering = shadow_rendering, target = pass_target,
@@ -1165,21 +1126,10 @@ void RenderManager::EndPass() {
         if (!stores_depth) {
             begin.render_pass = pass_without_depth_store;
         }
-        if (clears_first) {
-            // (Recorded here, ahead of the pass's commands, which are still held)
-            for (const DeferredClear& clear : pass_clears) {
-                clear.carry_out();
-            }
-            begin.render_pass = stores_depth ? pass_loading : pass_loading_without_depth_store;
-            begin.do_clear = 0;
-        }
         RecordPassBegin(begin);
         scheduler.ReleaseHeld();
         pass_held = false;
     }
-    pass_clears.clear();
-    pass_loading = nullptr;
-    pass_loading_without_depth_store = nullptr;
     if (pass_depth) {
         // (A pass that loaded depth nobody had stored leaves that, for all that is known)
         NoteDepthPassEnded(pass_depth, pass_depth_index, pass.render_area,
