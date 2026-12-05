@@ -43,7 +43,10 @@
 #include <unordered_map>
 #include <vector>
 
+#include <linux/perf_event.h>
+#include <sched.h>
 #include <signal.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -1553,6 +1556,139 @@ int Calls(u32 switches) {
   return 0;
 }
 
+/// A counter of the processor for this thread in user mode, on the processor it is pinned to; -1
+/// if it is not to be had
+int ProcessorCounter(u64 config, u32 type = PERF_TYPE_HARDWARE) {
+  perf_event_attr attr{};
+  attr.type = type;
+  attr.size = sizeof(attr);
+  attr.config = config;
+  attr.disabled = 1;
+  attr.exclude_kernel = 1;
+  attr.exclude_hv = 1;
+  return static_cast<int>(syscall(__NR_perf_event_open, &attr, 0, sched_getcpu(), -1, 0));
+}
+
+/// kernel SWITCHES FILE WHICH TURNS [SLICE [TIMES]]: what a program of the guest's costs: time, and
+/// by the processor's counters the host instructions and cycles in user mode. FILE is its code as
+/// it lies at CODE_BASE: ARM code that is entered at its first word with r0 = WHICH, r1 = a work
+/// area, r2 = its size, r3 = TURNS, and returns a sum in r0. The code and 16 MiB of memory are
+/// where the guest has them (as in the emulator), so the same bytes can be run on a 32-bit
+/// processor itself, where they must give the same sum. The first of the TIMES has what is
+/// translated when it is needed in it. SLICE not zero: the time is given in pieces of that many
+/// ticks, as the emulator gives it from one event to the next. KB_EVENTS in the environment: more
+/// counters, as the processor's own event numbers in hexadecimal with commas between them.
+int Kernel(u32 switches, const char *path, u32 which, u32 turns, u64 slice, int times) {
+  std::FILE *const file = std::fopen(path, "rb");
+  if (!file) {
+    std::perror(path);
+    return 2;
+  }
+  std::vector<u32> program(1 << 18);
+  const size_t length = std::fread(program.data(), 1, program.size() * 4, file);
+  std::fclose(file);
+  program.resize((length + 3) / 4);
+
+  Machine m = MakeMachine(Mode::HostMmu, switches);
+  constexpr u32 WORK_SIZE = 16u << 20;
+  const size_t code_size = (program.size() * 4 + 4095) & ~size_t{4095};
+  if (mprotect(m.view + DATA_BASE, WORK_SIZE, PROT_READ | PROT_WRITE) != 0 ||
+      mprotect(m.view + CODE_BASE, code_size, PROT_READ | PROT_WRITE) != 0) {
+    std::perror("memory of the guest");
+    return 2;
+  }
+  std::memset(m.view + DATA_BASE, 0, WORK_SIZE);
+  std::memcpy(m.view + CODE_BASE, program.data(), program.size() * 4);
+  m.env->Begin(program);
+#if defined(__aarch64__)
+  if (m.ahead) {
+    // All that the entry leads to, translated before any of it runs
+    m.ahead_memory->code = program;
+    const A32::LocationDescriptor location{CODE_BASE, A32::PSR{0x10}, A32::FPSCR{0x03000000}};
+    std::vector<u32> next{CODE_BASE}, seen{CODE_BASE};
+    while (!next.empty()) {
+      std::vector<u32> after;
+      for (const u32 pc : next) {
+        const u64 at = location.SetPC(pc).UniqueHash();
+        m.ahead->Translate(at, *m.ahead_memory);
+        for (const u32 lead : m.ahead->LeadsTo(at)) {
+          if (std::find(seen.begin(), seen.end(), lead) == seen.end()) {
+            seen.push_back(lead);
+            after.push_back(lead);
+          }
+        }
+      }
+      next = std::move(after);
+    }
+    std::printf("translated ahead from %zu places\n", seen.size());
+  }
+#endif
+  const int instructions = ProcessorCounter(PERF_COUNT_HW_INSTRUCTIONS);
+  const int cycles = ProcessorCounter(PERF_COUNT_HW_CPU_CYCLES);
+  std::vector<int> events;
+  if (const char *list = std::getenv("KB_EVENTS")) {
+    for (char *end = nullptr; *list; list = *end ? end + 1 : end) {
+      events.push_back(ProcessorCounter(std::strtoull(list, &end, 16), PERF_TYPE_RAW));
+      if (end == list) {
+        break;
+      }
+    }
+  }
+  for (int i = 0; i < times; i++) {
+    m.jit->SetCpsr(0x10);
+    m.jit->SetFpscr(0x03000000);
+    m.jit->Regs()[0] = which;
+    m.jit->Regs()[1] = DATA_BASE + 0x10000;
+    m.jit->Regs()[2] = 8u << 20;
+    m.jit->Regs()[3] = turns;
+    m.jit->Regs()[13] = DATA_BASE + WORK_SIZE - 64;
+    m.jit->Regs()[14] = 0x100;
+    m.jit->Regs()[15] = CODE_BASE;
+    m.env->stopped = false;
+    u64 host_instructions = 0, host_cycles = 0;
+    ioctl(instructions, PERF_EVENT_IOC_RESET, 0);
+    ioctl(cycles, PERF_EVENT_IOC_RESET, 0);
+    for (const int event : events) {
+      ioctl(event, PERF_EVENT_IOC_RESET, 0);
+      ioctl(event, PERF_EVENT_IOC_ENABLE, 0);
+    }
+    ioctl(instructions, PERF_EVENT_IOC_ENABLE, 0);
+    ioctl(cycles, PERF_EVENT_IOC_ENABLE, 0);
+    const auto start = std::chrono::steady_clock::now();
+    while (!m.env->stopped) {
+      m.env->ticks_left = slice ? slice : 1000000000;
+      m.jit->Run();
+    }
+    const double ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    ioctl(cycles, PERF_EVENT_IOC_DISABLE, 0);
+    ioctl(instructions, PERF_EVENT_IOC_DISABLE, 0);
+    for (const int event : events) {
+      ioctl(event, PERF_EVENT_IOC_DISABLE, 0);
+    }
+    if (read(instructions, &host_instructions, 8) != 8 || read(cycles, &host_cycles, 8) != 8) {
+      host_instructions = host_cycles = 0;
+    }
+    std::printf("%u %u: %.3f ms, result %08x, instructions %" PRIu64 ", cycles %" PRIu64, which,
+                turns, ms, m.jit->Regs()[0], host_instructions, host_cycles);
+    if (!events.empty()) {
+      std::printf(", events");
+      for (const int event : events) {
+        u64 count = 0;
+        if (read(event, &count, 8) != 8) {
+          count = 0;
+        }
+        std::printf(" %" PRIu64, count);
+      }
+    }
+    if (m.env->stopped_at != 0x100) {
+      std::printf(" (STOPPED AT %08x, kind %u)", m.env->stopped_at, m.env->stop_kind);
+    }
+    std::printf("\n");
+  }
+  return 0;
+}
+
 /// backedge SWITCHES: a loop whose conditional branch back follows a comparison, entered at that
 /// comparison and followed by a long run of code, given its time in small pieces (as the emulator
 /// does from one event to the next): it must come to its end as the recompiler without the direct
@@ -1642,6 +1778,13 @@ int main(int argc, char **argv) {
   }
   if (argc == 3 && std::strcmp(argv[1], "calls") == 0) {
     return Calls(static_cast<u32>(std::strtoul(argv[2], nullptr, 0)));
+  }
+  if (argc >= 6 && std::strcmp(argv[1], "kernel") == 0) {
+    return Kernel(static_cast<u32>(std::strtoul(argv[2], nullptr, 0)), argv[3],
+                  static_cast<u32>(std::strtoul(argv[4], nullptr, 0)),
+                  static_cast<u32>(std::strtoul(argv[5], nullptr, 0)),
+                  argc > 6 ? std::strtoull(argv[6], nullptr, 0) : 0,
+                  argc > 7 ? std::atoi(argv[7]) : 3);
   }
   if (argc == 3 && std::strcmp(argv[1], "modes") == 0) {
     return Modes(static_cast<u32>(std::strtoul(argv[2], nullptr, 0)));

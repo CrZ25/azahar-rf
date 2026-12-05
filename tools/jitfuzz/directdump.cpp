@@ -7,7 +7,9 @@
 // Standard input: lines "w ADDRESS WORD" (guest memory), "f FPSCR" (its mode), "n COUNT" (the
 // most instructions at once) and "e ADDRESS" (translate from there, unless it has been already),
 // numbers in hexadecimal. Output for each region: "r ENTRY INSTRUCTIONS HOST_WORDS", then for
-// each piece of it "p GUEST_PC OFFSET" and its code as "c WORD...".
+// each piece of it "p GUEST_PC OFFSET" and its code as "c WORD...". A line "u": every word given
+// so far that the translator has no code for, as "U ADDRESS WORD" ("W BITS" before it: which
+// words of the thread's state it may read, as the emulator sets them).
 
 #include <cstdio>
 #include <cstring>
@@ -105,6 +107,16 @@ int main() {
       config.count_cycles = a != 0;
     } else if (std::sscanf(line, "B %x", &a) == 1) {
       config.link_blocks = a != 0;
+    } else if (std::sscanf(line, "W %x", &a) == 1) {
+      config.thread_words = static_cast<u8>(a);
+    } else if (line[0] == 'u') {
+      const Backend::Arm64::Direct::Translator translator{config};
+      for (const auto &[address, word] : env.words) {
+        const A32::LocationDescriptor location{address, A32::PSR{0x10}, A32::FPSCR{fpscr}};
+        if (!translator.Supports(location, address, word)) {
+          std::printf("U %x %x\n", address, word);
+        }
+      }
     } else if (std::sscanf(line, "k %x", &a) == 1) {
       // known without being translated here (as a store of code translated ahead knows it)
       known.insert(A32::LocationDescriptor{a, A32::PSR{0x10}, A32::FPSCR{fpscr}}.UniqueHash());
