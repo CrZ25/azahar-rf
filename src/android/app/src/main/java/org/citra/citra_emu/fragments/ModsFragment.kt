@@ -15,7 +15,7 @@ import androidx.fragment.app.Fragment
 import androidx.fragment.app.activityViewModels
 import androidx.navigation.findNavController
 import androidx.navigation.fragment.navArgs
-import com.google.android.material.radiobutton.MaterialRadioButton
+import com.google.android.material.checkbox.MaterialCheckBox
 import com.google.android.material.textview.MaterialTextView
 import com.google.android.material.transition.MaterialSharedAxis
 import org.citra.citra_emu.R
@@ -27,9 +27,10 @@ import org.citra.citra_emu.utils.BundledMods
 import org.citra.citra_emu.viewmodel.HomeViewModel
 
 /**
- * A game's mods: the app's built-in ones (BundledMods), chosen here. The frame rate is one choice
- * (off, or one of the game's frame-rate mods); it is kept in the game's own settings and put into
- * the game when it next starts.
+ * A game's mods: the app's built-in ones (BundledMods), one list, each mod ticked on or off. The
+ * frame-rate mods exclude each other (a game has one frame rate); an add-on (the free camera) goes
+ * with any of them. What is ticked is kept in the game's own settings, the mods' folders joined by
+ * '+' ("fps60+freecam"), and put into the game when it next starts.
  */
 class ModsFragment : Fragment() {
     private var _binding: FragmentModsBinding? = null
@@ -39,6 +40,9 @@ class ModsFragment : Fragment() {
     private val args by navArgs<ModsFragmentArgs>()
 
     private val gameId get() = String.format("%016X", args.titleId)
+
+    /** The game's built-in mods: frame-rate mods and add-ons (see BundledMods.Mod.addon) */
+    private var mods: List<BundledMods.Mod> = emptyList()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -66,13 +70,12 @@ class ModsFragment : Fragment() {
             binding.root.findNavController().popBackStack()
         }
 
-        val mods = BundledMods.modsFor(requireContext(), args.titleId)
+        mods = BundledMods.modsFor(requireContext(), args.titleId)
         if (mods.isEmpty()) {
-            binding.textFrameRate.visibility = View.GONE
-            binding.groupFps.visibility = View.GONE
+            binding.groupMods.visibility = View.GONE
             binding.textNoMods.visibility = View.VISIBLE
         } else {
-            showFrameRate(mods)
+            showMods()
         }
 
         setInsets()
@@ -83,45 +86,51 @@ class ModsFragment : Fragment() {
         _binding = null
     }
 
-    private fun showFrameRate(mods: List<BundledMods.Mod>) {
-        val chosen = loadGameSettings().get(StringSetting.FPS_MOD)
+    /** The frame-rate mod ("" for none) and the add-ons a setting's value names ("fps60+freecam") */
+    private fun split(value: String): Pair<String, Set<String>> {
+        val parts = value.split('+').filter { it.isNotEmpty() }
+        val fps = parts.firstOrNull { part -> mods.any { it.id == part && !it.addon } } ?: ""
+        val addons = parts.filter { part -> mods.any { it.id == part && it.addon } }.toSet()
+        return fps to addons
+    }
+
+    /** The setting's value for a frame-rate mod and add-ons ("" for none) */
+    private fun join(fps: String, addons: Set<String>): String =
+        (listOf(fps).filter { it.isNotEmpty() } + addons.sorted()).joinToString("+")
+
+    /** The list: the frame-rate mods, slowest first, then the add-ons */
+    private fun showMods() {
+        val (fps, addons) = split(loadGameSettings().get(StringSetting.FPS_MOD))
         val does120 = BundledMods.screenDoes120Hz(requireActivity())
-        val group = binding.groupFps
+        val group = binding.groupMods
         group.removeAllViews()
 
-        fun addOption(modId: String, title: String, description: String, enabled: Boolean) {
-            val button = MaterialRadioButton(requireContext()).apply {
-                id = View.generateViewId()
-                text = title
-                isEnabled = enabled
-                isChecked = modId == chosen || (modId.isEmpty() && mods.none { it.id == chosen })
-                setOnCheckedChangeListener { _, checked ->
-                    if (checked) {
-                        save(modId)
+        for (mod in mods.sortedBy { it.addon }) {
+            val on = if (mod.addon) mod.id in addons else mod.id == fps
+            // What ticking or unticking it would choose
+            val after = when {
+                mod.addon && on -> join(fps, addons - mod.id)
+                mod.addon -> join(fps, addons + mod.id)
+                on -> join("", addons)
+                else -> join(mod.id, addons)
+            }
+            val needs120 = mod.refresh > 1
+            val possible = on || !needs120 || does120
+
+            group.addView(
+                MaterialCheckBox(requireContext()).apply {
+                    text = mod.name
+                    isChecked = on
+                    isEnabled = possible
+                    setOnCheckedChangeListener { _, checked ->
+                        if (checked != on) {
+                            save(after)
+                            binding.root.post { if (_binding != null) showMods() }
+                        }
                     }
                 }
-            }
-            group.addView(button)
-            if (description.isNotEmpty()) {
-                group.addView(
-                    MaterialTextView(requireContext()).apply {
-                        text = description
-                        setTextAppearance(
-                            com.google.android.material.R.style.TextAppearance_Material3_BodySmall
-                        )
-                        isEnabled = enabled
-                        alpha = if (enabled) 0.8f else 0.5f
-                        val indent = (32 * resources.displayMetrics.density).toInt()
-                        val gap = (8 * resources.displayMetrics.density).toInt()
-                        updatePadding(left = indent, bottom = gap)
-                    }
-                )
-            }
-        }
+            )
 
-        addOption("", getString(R.string.mods_off), getString(R.string.mods_off_description), true)
-        for (mod in mods) {
-            val needs120 = mod.refresh > 1
             val lines = mutableListOf<String>()
             if (mod.description.isNotEmpty()) {
                 lines += mod.description
@@ -129,10 +138,25 @@ class ModsFragment : Fragment() {
             if (mod.version.isNotEmpty()) {
                 lines += getString(R.string.mods_for_version, mod.version)
             }
+            if (mod.credit.isNotEmpty()) {
+                lines += getString(R.string.mods_credit, mod.credit)
+            }
             if (needs120 && !does120) {
                 lines += getString(R.string.mods_needs_120hz)
             }
-            addOption(mod.id, mod.name, lines.joinToString("\n"), !needs120 || does120)
+            group.addView(
+                MaterialTextView(requireContext()).apply {
+                    text = lines.joinToString("\n")
+                    setTextAppearance(
+                        com.google.android.material.R.style.TextAppearance_Material3_BodySmall
+                    )
+                    isEnabled = possible
+                    alpha = if (possible) 0.8f else 0.5f
+                    val indent = (32 * resources.displayMetrics.density).toInt()
+                    val gap = (8 * resources.displayMetrics.density).toInt()
+                    updatePadding(left = indent, bottom = gap)
+                }
+            )
         }
     }
 

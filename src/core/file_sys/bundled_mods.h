@@ -13,9 +13,10 @@ struct ExHeader_Header;
 namespace FileSys::BundledMods {
 
 /**
- * The app's built-in mods: frame-rate patches that come with the app instead of files in the
- * user's load/mods folder. The frontend unpacks them to a folder of its own, one folder a title
- * (16 hex digits) and one a mod in it, each with a mod.ini and, for most, a code.ips:
+ * The app's built-in mods: patches that come with the app instead of files in the user's
+ * load/mods folder (frame-rate mods, and add-ons such as a free camera). The frontend unpacks them
+ * to a folder of its own, one folder a title (16 hex digits) and one a mod in it, each with a
+ * mod.ini and, for most, a code.ips:
  *
  *   [mod]
  *   name = 120 FPS
@@ -23,30 +24,34 @@ namespace FileSys::BundledMods {
  *   bss = 0x80684          ; the .bss the patch's own state needs (optional)
  *   exheader = <sha256>    ; the game's extended header, its .bss size taken as 0
  *
- * A game uses the one chosen for it on the Mods screen (Settings::values.fps_mod), and only if
- * its extended header is the one the mod was made for: an update, another region or revision
- * leaves it out (with a notice), as a patch for other code would break the game.
+ * A game uses the ones ticked for it on the Mods screen (Settings::values.fps_mod: their folders
+ * joined by '+', "fps60+freecam"), together: their code patches as one, the largest .bss and
+ * display rate of them. Each only if the game's extended header is the one the mod was made for
+ * (an update, another region or revision leaves it out, with a notice, as a patch for other code
+ * would break the game), and only if it writes none of the code a mod before it writes (left out,
+ * with a notice).
  */
 
 /// Where the frontend has the mods. Empty: none.
 void SetRoot(std::string root);
 
-/// What LoadExec of a game does with the chosen mod.
+/// What LoadExec of a game does with the chosen mods.
 struct Use {
-    /// The .bss the mod needs (0: the game's own)
+    /// The .bss the mods need (0: the game's own)
     u32 bss_size = 0;
-    /// The code patch to apply in place of the user's patch files (empty: none)
+    /// Their code patches as one, to apply in place of the user's patch files (empty: none)
     std::vector<u8> ips;
     /// Whether a mod is in use at all
     bool active = false;
-    /// Its name, as the Mods screen shows it
+    /// Their names, as the Mods screen shows them, joined by " + "
     std::string name;
 };
 
 /**
- * Picks the mod chosen for the game being started, checks it against the game's extended
- * header, and makes its refresh rate the emulated display's. Called on every boot: with no mod
- * chosen, or one that does not fit, the display is at 60 Hz.
+ * Picks the mods chosen for the game being started, checks each against the game's extended
+ * header and against the others' code, and makes the fastest refresh rate among them the
+ * emulated display's. Called on every boot: with no mod chosen, or none that fits, the display
+ * is at 60 Hz.
  */
 Use Begin(u64 program_id, const ExHeader_Header& exheader);
 

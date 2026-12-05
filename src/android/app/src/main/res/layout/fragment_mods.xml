@@ -39,20 +39,11 @@
             android:paddingEnd="16dp"
             android:paddingBottom="16dp">
 
-            <com.google.android.material.textview.MaterialTextView
-                android:id="@+id/text_frame_rate"
+            <LinearLayout
+                android:id="@+id/group_mods"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:paddingTop="8dp"
-                android:paddingBottom="8dp"
-                android:text="@string/mods_frame_rate"
-                android:textAppearance="?attr/textAppearanceTitleSmall"
-                android:textColor="?attr/colorPrimary" />
-
-            <RadioGroup
-                android:id="@+id/group_fps"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
                 android:orientation="vertical" />
 
             <com.google.android.material.textview.MaterialTextView

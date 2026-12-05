@@ -12,10 +12,11 @@ import org.citra.citra_emu.BuildConfig
 import org.citra.citra_emu.NativeLibrary
 
 /**
- * The app's built-in mods: frame-rate patches that come in the APK (assets/bundled_mods, one
- * folder a title and one a mod in it: mod.ini and, for most, code.ips). They are unpacked to the
- * app's own storage for the core, which puts the one chosen for a game on its Mods screen into the
- * game when it starts, if it fits the game's version (FileSys::BundledMods).
+ * The app's built-in mods: patches that come in the APK (assets/bundled_mods, one folder a title
+ * and one a mod in it: mod.ini and, for most, code.ips). They are unpacked to the app's own storage
+ * for the core, which puts the ones ticked for a game on its Mods screen into the game when it
+ * starts, if they fit the game's version (FileSys::BundledMods). The game's setting names them
+ * joined by '+' ("fps60+freecam"): at most one frame-rate mod, and any add-ons.
  */
 object BundledMods {
     private const val ASSETS = "bundled_mods"
@@ -30,7 +31,14 @@ object BundledMods {
         val refresh: Int,
         /** Which release of the game it is for */
         val version: String,
-        val description: String
+        val description: String,
+        /**
+         * An add-on (the free camera): ticked on its own, with or without a frame-rate mod. The
+         * others are frame-rate mods, of which a game has one at a time.
+         */
+        val addon: Boolean,
+        /** Whose work or research it builds on, shown with it */
+        val credit: String
     )
 
     /** Unpacks the mods (again only for a new version of the app) and tells the core where */
@@ -77,12 +85,14 @@ object BundledMods {
         return ids.mapNotNull { id -> read(context, "$dir/$id/mod.ini", id) }.sortedBy { it.fps }
     }
 
-    /** The mod chosen for a game (gameId: 16 hex digits), if it is one of the app's */
-    fun find(context: Context, gameId: String?, modId: String): Mod? {
-        if (gameId.isNullOrEmpty() || modId.isEmpty()) {
-            return null
+    /** The mods chosen for a game (gameId: 16 hex digits; value: the setting's, "fps60+freecam") */
+    fun chosen(context: Context, gameId: String?, value: String): List<Mod> {
+        if (gameId.isNullOrEmpty()) {
+            return emptyList()
         }
-        return read(context, "$ASSETS/${gameId.uppercase()}/$modId/mod.ini", modId)
+        return value.split('+').filter { it.isNotEmpty() }.mapNotNull { id ->
+            read(context, "$ASSETS/${gameId.uppercase()}/$id/mod.ini", id)
+        }
     }
 
     private fun read(context: Context, path: String, id: String): Mod? {
@@ -100,7 +110,9 @@ object BundledMods {
             fps = values["fps"]?.toIntOrNull() ?: 60,
             refresh = values["refresh"]?.toIntOrNull()?.coerceIn(1, 2) ?: 1,
             version = values["version"] ?: "",
-            description = values["description"] ?: ""
+            description = values["description"] ?: "",
+            addon = (values["addon"] ?: "0") != "0",
+            credit = values["credit"] ?: ""
         )
     }
 

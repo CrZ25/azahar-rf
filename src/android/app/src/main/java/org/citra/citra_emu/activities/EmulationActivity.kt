@@ -275,12 +275,12 @@ class EmulationActivity : AppCompatActivity() {
         // The display at the emulated one's rate: 60 Hz as set in onCreate, 120 Hz where the
         // game's built-in frame-rate mod has the emulated display refresh twice as often: left
         // at 60 Hz, a 120 Hz screen showed only every other image
-        val mod = BundledMods.find(
+        val mods = BundledMods.chosen(
             this,
             gameId,
             CitraSettings.activeSettings.get(StringSetting.FPS_MOD)
         )
-        RefreshRateUtil.enforceRefreshRate(this, hz = 60f * (mod?.refresh ?: 1))
+        RefreshRateUtil.enforceRefreshRate(this, hz = 60f * (mods.maxOfOrNull { it.refresh } ?: 1))
     }
 
     // On some devices, the system bars will not disappear on first boot or after some
