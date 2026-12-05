@@ -2134,12 +2134,10 @@ Surface::Surface(TextureRuntime& runtime_, const VideoCore::SurfaceBase& surface
                                false, debug_name);
     raw_images.emplace_back(handles[Type::Base].image);
 
-    if (!res_scale.IsNative()) {
-        handles[Type::Scaled].Create(mat->width, mat->height, levels, texture_type,
-                                     vk::Format::eR8G8B8A8Unorm, vk::SampleCountFlagBits::e1,
-                                     traits.usage, flags, traits.aspect, false, debug_name);
-        raw_images.emplace_back(handles[Type::Scaled].image);
-    }
+    // The pack's picture is the one that is shown, at the pack's size: it has no second image at
+    // the surface's scale. (A texture filter gives every texture the resolution scale, for the
+    // image it enlarges the game's own pixels into; UploadCustom writes the first image only,
+    // and such a second one was shown, never written: black textures with a filter on.)
     if (sample_count > 1) {
         handles[Type::MultiSampled].Create(
             GetScaledWidth(), GetScaledHeight(), levels, texture_type, format,
@@ -2154,15 +2152,11 @@ Surface::Surface(TextureRuntime& runtime_, const VideoCore::SurfaceBase& surface
         raw_images.emplace_back(handles[Type::Custom].image);
     }
 
-    current = !res_scale.IsNative() ? Type::Scaled : Type::Base;
+    current = Type::Base;
 
-    // The image the pack's texture is scaled into is always one that can be cleared; the
-    // others are in the pack's format
     boost::container::static_vector<vk::Image, 4> written_images;
     if (WritesNewImages(format)) {
         written_images = raw_images;
-    } else if (!res_scale.IsNative() && WritesNewImages(vk::Format::eR8G8B8A8Unorm)) {
-        written_images.emplace_back(handles[Type::Scaled].image);
     }
 
     runtime.renderpass_cache.EndRendering();
@@ -2362,7 +2356,8 @@ void Surface::Download(const VideoCore::BufferTextureCopy& download,
         return;
     }
 
-    if (IsScaled()) {
+    // (A texture pack's picture has no image at a scale, see its constructor)
+    if (IsScaled() && handles[Type::Scaled]) {
         const VideoCore::TextureBlit blit = {
             .src_level = download.texture_level,
             .dst_level = download.texture_level,

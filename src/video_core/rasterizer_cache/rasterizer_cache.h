@@ -2262,6 +2262,12 @@ bool RasterizerCache<T>::ValidateSurface(SurfaceId surface_id, PAddr addr, u32 s
 
 template <class T>
 void RasterizerCache<T>::UploadSurface(Surface& surface, SurfaceInterval interval) {
+    // A surface that holds a texture pack's picture takes no guest pixels: its image has the
+    // pack's size and format. (It comes here while the pack's picture for what the game wrote
+    // is still being read, and when that one cannot be used: it keeps the picture it has.)
+    if (surface.IsCustom()) {
+        return;
+    }
     MICROPROFILE_SCOPE(RasterizerCache_UploadSurface);
     CITRA_TRACE_SCOPE("Surface::Upload");
     CITRA_HITCH_SCOPE(TextureUpload);
