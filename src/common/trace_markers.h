@@ -625,6 +625,12 @@ enum Experiment6 : std::uint32_t {
     /// texel apart then shows copies of what is bright beside it, not a glow
     /// (VideoCore::RasterizerCache::AccelerateDisplayTransfer). Looked at with every transfer.
     LegacySteppedBufferDetail = 16,
+    /// The recompiled code is given the timer's ticks left in a slice as its own to count, as
+    /// before, also where the two differ (a title at the New 3DS's clock, a CPU clock setting
+    /// other than 100%): at three times the clock each run then uses a third of its slice
+    /// (Core::Timing::Timer::GetInstructionTicksLeft). Looked at with every run: for comparing
+    /// the two in one session.
+    LegacySliceTicks = 32,
     /// A checking aid: in two VBlanks of every 64 the draws the host would shade are treated as
     /// draws whose vertex shader's source is still being written, as the first draw with a new
     /// vertex shader is (RasterizerVulkan::SetupVertexShader): what a cold shader cache does to

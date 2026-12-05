@@ -162,6 +162,14 @@ struct SliceTally {
     std::array<u64, 4> short_by_core{};
     /// (By name, not by where the name is kept: a save state loaded makes the events anew)
     std::unordered_map<std::string, u64> short_by_event;
+    /// Short rounds whose event was the one that made the round before short as well; and what
+    /// the core that set a short round did with it: nothing to run, ran all of it, ran less
+    u64 short_same_event = 0;
+    s64 last_short_event = -1;
+    u64 short_idle = 0;
+    u64 short_ran_all = 0;
+    u64 short_ran_less = 0;
+    u64 short_ran_less_ticks = 0;
 
     void Report() {
         if ((++checks & 0xFF) != 0) {
@@ -187,19 +195,27 @@ struct SliceTally {
         LOG_INFO(Core,
                  "Slices: {:.0f} rounds/s of all cores, {:.0f}/s under {} ticks ({:.0f} ticks "
                  "each; set by core 0 {:.0f}/s, 1 {:.0f}/s, 2 {:.0f}/s, 3 {:.0f}/s; next on that "
-                 "core's timer:{}); {:.0f}/s of a core behind the others run alone ({:.0f} ticks "
+                 "core's timer:{}; the same event as the short round before {:.0f}/s; that core "
+                 "then had nothing to run {:.0f}/s, ran all of it {:.0f}/s, ran less {:.0f}/s, "
+                 "{:.0f} ticks each); {:.0f}/s of a core behind the others run alone ({:.0f} ticks "
                  "each; core 0 {:.0f}/s, 1 {:.0f}/s, 2 {:.0f}/s, 3 {:.0f}/s)",
                  rounds / seconds, short_rounds / seconds, SHORT,
                  short_rounds != 0 ? static_cast<double>(short_ticks) / short_rounds : 0.0,
                  short_by_core[0] / seconds, short_by_core[1] / seconds,
                  short_by_core[2] / seconds, short_by_core[3] / seconds, events,
+                 short_same_event / seconds, short_idle / seconds, short_ran_all / seconds,
+                 short_ran_less / seconds,
+                 short_ran_less != 0 ? static_cast<double>(short_ran_less_ticks) / short_ran_less
+                                     : 0.0,
                  catch_ups / seconds,
                  catch_ups != 0 ? static_cast<double>(catch_up_ticks) / catch_ups : 0.0,
                  catch_ups_by_core[0] / seconds, catch_ups_by_core[1] / seconds,
                  catch_ups_by_core[2] / seconds, catch_ups_by_core[3] / seconds);
         const u64 keep = checks;
+        const s64 keep_event = last_short_event;
         *this = {};
         checks = keep;
+        last_short_event = keep_event;
         since = now;
     }
 };
@@ -427,6 +443,13 @@ System::ResultStatus System::RunLoop(bool tight_loop) {
             tally.short_by_core[shortest->GetID() & 3]++;
             const std::string* const next = shortest->GetTimer().GetNextEventName();
             tally.short_by_event[next ? *next : std::string{"nothing"}]++;
+            const s64 when = shortest->GetTimer().GetNextEventTime();
+            if (when == tally.last_short_event) {
+                tally.short_same_event++;
+            }
+            tally.last_short_event = when;
+        } else {
+            shortest = nullptr;
         }
 #endif
         // Where the game's code runs natively, a slice costs a hand-over between two processors
@@ -473,7 +496,22 @@ System::ResultStatus System::RunLoop(bool tight_loop) {
                 // there is probably no need to adjust the timer accordingly.
                 ExecuteCore(*cpu_core, thread, tight_loop);
             }
+#ifdef CITRA_ENABLE_TRACE_MARKERS
+            const s64 given = max_slice;
+#endif
             max_slice = cpu_core->GetTimer().GetTicks() - start_ticks;
+#ifdef CITRA_ENABLE_TRACE_MARKERS
+            if (cpu_core.get() == shortest) {
+                if (thread == nullptr) {
+                    tally.short_idle++;
+                } else if (max_slice >= given) {
+                    tally.short_ran_all++;
+                } else {
+                    tally.short_ran_less++;
+                    tally.short_ran_less_ticks += static_cast<u64>(max_slice);
+                }
+            }
+#endif
             Common::Hitches::NoteGuestSlice(static_cast<u32>(cpu_core->GetID()), thread == nullptr,
                                             thread_id, thread_priority, max_slice);
             Reschedule();

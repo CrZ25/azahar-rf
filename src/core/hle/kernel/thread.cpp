@@ -15,6 +15,7 @@
 #include "common/logging/log.h"
 #include "common/serialization/boost_flat_set.h"
 #include "common/settings.h"
+#include "common/trace_markers.h"
 #include "core/arm/arm_interface.h"
 #include "core/arm/skyeye_common/armstate.h"
 #include "core/core.h"
@@ -544,6 +545,21 @@ void ThreadManager::Reschedule() {
         LOG_TRACE(Kernel, "context switch idle -> {}", next->GetObjectId());
     } else {
         LOG_TRACE(Kernel, "context switch idle -> idle, do nothing");
+        return;
+    }
+
+    // The thread that ran goes on (PopNextReadyThread gives the current one back only while it
+    // is running). Every round of the cores comes through here for each of them, tens of
+    // thousands of times a second in some games, and a switch from a thread to itself saved its
+    // whole context, queued the thread, took it out of the queue again and loaded the context
+    // back. What a switch does besides is still done: the exclusive monitor is cleared, the
+    // time the thread last ran is noted, and a wake-up still outstanding for it is cancelled.
+    if (next == cur &&
+        (Common::TraceMarkers::Experiments2() & Common::TraceMarkers::LegacyEmulationOverheads) ==
+            0) {
+        cpu->ClearExclusiveState();
+        cur->last_running_ticks = cpu->GetTimer().GetTicks();
+        kernel.timing.UnscheduleEvent(ThreadWakeupEventType, cur->thread_id);
         return;
     }
 

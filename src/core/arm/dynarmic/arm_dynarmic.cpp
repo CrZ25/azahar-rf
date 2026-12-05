@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <csignal>
 #include <cstring>
@@ -230,14 +231,33 @@ public:
                                  ? 1e3 / HostTicksASecond() / seconds * static_cast<double>(run_calls) /
                                        static_cast<double>(timed_runs)
                                  : 0.0;
+        std::string halts;
+        for (std::size_t bit = 0; bit < runs_halted_by.size(); bit++) {
+            if (runs_halted_by[bit] != 0) {
+                halts += fmt::format(" bit {}: {:.0f}/s;", bit, runs_halted_by[bit] / seconds);
+            }
+        }
+        // (A run that comes back with time left and was not halted has counted its time in
+        // other ticks than the timer's: see Core::Timing::Timer::GetInstructionTicksLeft)
         LOG_INFO(Core_ARM11,
                  "JIT core {}: {:.0f} supervisor calls/s; by number:{}; {:.0f} runs/s using "
-                 "{:.1f}M ticks/s; ms/s in this core's Run: {:.1f} in all, {:.1f} supervisor calls",
+                 "{:.1f}M ticks/s; ms/s in this core's Run: {:.1f} in all, {:.1f} supervisor calls; "
+                 "runs that came back with time left {:.0f}/s ({:.0f} ticks left each), {:.0f}/s "
+                 "of them not halted; halted {:.0f}/s (by reason:{})",
                  parent.GetID(), svc_calls / seconds, top, run_calls / seconds,
-                 run_guest_ticks / 1e6 / seconds, run_host_ticks * to_ms, svc_host_ticks * to_ms);
+                 run_guest_ticks / 1e6 / seconds, run_host_ticks * to_ms, svc_host_ticks * to_ms,
+                 runs_with_time_left / seconds,
+                 runs_with_time_left != 0 ? static_cast<double>(time_left) / runs_with_time_left
+                                          : 0.0,
+                 runs_left_unhalted / seconds, runs_halted / seconds, halts);
         svc_calls = 0;
         svc_by_number = {};
         svc_since = now;
+        runs_with_time_left = 0;
+        runs_left_unhalted = 0;
+        time_left = 0;
+        runs_halted = 0;
+        runs_halted_by = {};
         run_calls = 0;
         timed_runs = 0;
         run_guest_ticks = 0;
@@ -251,6 +271,12 @@ public:
     u64 run_guest_ticks = 0;
     u64 run_host_ticks = 0;
     u64 svc_host_ticks = 0;
+    /// How runs ended: with time of their slice left, and halted (by Dynarmic's reason bits)
+    u64 runs_with_time_left = 0;
+    u64 runs_left_unhalted = 0;
+    u64 time_left = 0;
+    u64 runs_halted = 0;
+    std::array<u64, 32> runs_halted_by{};
 #endif
 
     void ExceptionRaised(VAddr pc, Dynarmic::A32::Exception exception) override {
@@ -344,8 +370,14 @@ public:
         parent.GetTimer().AddTicks(ticks);
     }
     std::uint64_t GetTicksRemaining() override {
-        s64 ticks = parent.GetTimer().GetDowncount();
-        return static_cast<u64>(ticks <= 0 ? 0 : ticks);
+        if ((Common::TraceMarkers::Experiments6() & Common::TraceMarkers::LegacySliceTicks) != 0)
+            [[unlikely]] {
+            s64 ticks = parent.GetTimer().GetDowncount();
+            return static_cast<u64>(ticks <= 0 ? 0 : ticks);
+        }
+        // In the ticks the recompiled code counts and hands to AddTicks, which are not the
+        // timer's where the processor's clock is not the console's own
+        return parent.GetTimer().GetInstructionTicksLeft();
     }
     std::uint64_t GetTicksForCode(bool is_thumb, VAddr pc, std::uint32_t instruction) override {
 #ifdef CITRA_ENABLE_TRACE_MARKERS
@@ -435,7 +467,8 @@ ARM_Dynarmic::~ARM_Dynarmic() = default;
 MICROPROFILE_DEFINE(ARM_Jit, "ARM JIT", "ARM JIT", MP_RGB(255, 64, 64));
 
 void ARM_Dynarmic::Run() {
-    ASSERT(memory.GetCurrentPageTable() == current_page_table);
+    // (Asked without a copy of the shared pointer: that was two counted steps for every run)
+    ASSERT(memory.IsCurrentPageTable(current_page_table));
     MICROPROFILE_SCOPE(ARM_Jit);
     CITRA_TRACE_SCOPE_DETAIL("ARM::Run");
     if (break_flag) [[unlikely]] {
@@ -446,7 +479,7 @@ void ARM_Dynarmic::Run() {
     cb->timing = cb->run_calls % DynarmicUserCallbacks::TIMED_RUNS == 0;
     const u64 host_before = cb->timing ? DynarmicUserCallbacks::HostTicks() : 0;
     const u64 guest_before = GetTimer().GetTicks();
-    jit->Run();
+    const u32 halted = static_cast<u32>(jit->Run());
     if (cb->timing) {
         cb->run_host_ticks += DynarmicUserCallbacks::HostTicks() - host_before;
         cb->timed_runs++;
@@ -454,6 +487,19 @@ void ARM_Dynarmic::Run() {
     }
     cb->run_guest_ticks += GetTimer().GetTicks() - guest_before;
     cb->run_calls++;
+    if (const s64 left = GetTimer().GetDowncount(); left > 0) {
+        cb->runs_with_time_left++;
+        cb->time_left += static_cast<u64>(left);
+        if (halted == 0) {
+            cb->runs_left_unhalted++;
+        }
+    }
+    if (halted != 0) {
+        cb->runs_halted++;
+        for (u32 bits = halted; bits != 0; bits &= bits - 1) {
+            cb->runs_halted_by[static_cast<std::size_t>(std::countr_zero(bits))]++;
+        }
+    }
 #else
     jit->Run();
 #endif

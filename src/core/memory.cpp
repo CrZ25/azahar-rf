@@ -668,9 +668,35 @@ public:
             surface_cells[page] &= ~whole;
         }
     }
+    /// Whether the emulated GPU is known already to write all of the bytes `first` to `last` of
+    /// a page, so that AddWrittenBytes has nothing to change. Without the mutex: the bits of
+    /// what is written change on the emulation thread only, which asks this, and a cell's slot
+    /// that another thread gives up meanwhile said "all of it" (SettleEdge), which is the
+    /// answer given without one.
+    bool WritesAllOf(std::size_t page, u32 first, u32 last) const {
+        const u64 cells = CellMask(first, last);
+        if ((written_cells[page] & cells) != cells) {
+            return false;
+        }
+        for (u64 partial = cells & edge_cells[page]; partial != 0; partial &= partial - 1) {
+            const u32 cell = static_cast<u32>(std::countr_zero(partial));
+            const u64 bytes = ByteMask(std::max(first, cell * 64) - cell * 64,
+                                       std::min(last, cell * 64 + 63) - cell * 64);
+            const EdgeSlot* const slot = FindEdge(static_cast<u32>(page * 64 + cell));
+            if (slot && (slot->written.load(std::memory_order_relaxed) & bytes) != bytes) {
+                return false;
+            }
+        }
+        return true;
+    }
     /// The emulated GPU is known to write the bytes `first` to `last` of a page (emulation
-    /// thread)
+    /// thread, the only one to add any). A game's commands name the same targets frame after
+    /// frame, hundreds of pages a command: what is known already is found so without the
+    /// mutex, which took a tenth of the emulation thread's time in some games.
     void AddWrittenBytes(std::size_t page, u32 first, u32 last) {
+        if (WritesAllOf(page, first, last)) {
+            return;
+        }
         std::scoped_lock lock{write_guard_mutex};
         u64 whole = CellMask(first, last);
         for (const u32 cell : {first >> 6, last >> 6}) {
@@ -1879,8 +1905,13 @@ MemorySystem::Impl::Impl(Core::System& system_)
     snapshot_last_read = std::make_unique<std::atomic<u32>[]>(surface_cells.size());
     volatile_flag = std::make_unique<std::atomic<u8>[]>(surface_cells.size());
     if (backing) {
-        write_guard = reinterpret_cast<u64*>(backing->Data() + BACKING_WRITE_GUARD);
-        std::fill_n(write_guard, WRITE_GUARD_PAGES * 2, ~u64{0});
+        // The runner's table is kept where there is a runner to read it: the memory was made
+        // with a descriptor for it. Kept for nobody, it cost a lock and a look at the page's
+        // marks for every page of every command's targets and of every surface.
+        if (backing->Descriptor() >= 0) {
+            write_guard = reinterpret_cast<u64*>(backing->Data() + BACKING_WRITE_GUARD);
+            std::fill_n(write_guard, WRITE_GUARD_PAGES * 2, ~u64{0});
+        }
         edges = reinterpret_cast<EdgeSlot*>(backing->Data() + BACKING_EDGES);
         std::uninitialized_value_construct_n(edges, EDGE_SLOTS);
     } else {
@@ -1917,6 +1948,10 @@ void MemorySystem::SetCurrentPageTable(const std::shared_ptr<PageTable>& page_ta
 
 std::shared_ptr<PageTable> MemorySystem::GetCurrentPageTable() const {
     return impl->current_page_table;
+}
+
+bool MemorySystem::IsCurrentPageTable(const std::shared_ptr<PageTable>& page_table) const {
+    return impl->current_page_table == page_table;
 }
 
 bool MemorySystem::UsesHostMmu() const {

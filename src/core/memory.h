@@ -440,6 +440,8 @@ public:
     void MirrorPageTable(PageTable& page_table, PageViewMirror* mirror);
 
     std::shared_ptr<PageTable> GetCurrentPageTable() const;
+    /// Whether this is the page table in use, asked without a copy of the shared pointer
+    bool IsCurrentPageTable(const std::shared_ptr<PageTable>& page_table) const;
 
     /**
      * Gets a pointer to the given address.

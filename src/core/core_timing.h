@@ -193,6 +193,8 @@ public:
 
         /// The name of what comes next on this timer, null if nothing does (for reports)
         const std::string* GetNextEventName() const;
+        /// When the next event on this timer is due, or -1 (profiling builds' slice tally)
+        s64 GetNextEventTime() const;
 
         void Advance();
 
@@ -211,6 +213,14 @@ public:
         }
 
         s64 GetDowncount() const;
+
+        /// How many ticks of instructions, as AddTicks takes them, use up what is left of the
+        /// slice. At the console's own clock that is the downcount. At another clock a tick of
+        /// an instruction is not one of the timer's: a program given the downcount itself at
+        /// three times the clock came back with two thirds of its slice left, and went up to an
+        /// event in a row of runs, each over a third of what was left (23 of them for 10,000
+        /// ticks), with a round of all the cores for each.
+        u64 GetInstructionTicksLeft() const;
 
         void ForceExceptionCheck(s64 cycles);
 
