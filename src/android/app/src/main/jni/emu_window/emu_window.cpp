@@ -39,6 +39,7 @@
 #include "core/movie.h"
 #include "core/savestate.h"
 #include "input_common/main.h"
+#include "jni/config.h"
 #include "jni/emu_window/emu_window.h"
 #include "jni/id_cache.h"
 #include "jni/input_manager.h"
@@ -574,6 +575,34 @@ void PollReapplyRequest() {
     }
 }
 
+/// Reads the settings files and applies them when `debug.azahar.reload_settings` changes, as the
+/// app does after a setting was changed in its settings screen while a game runs
+/// (NativeLibrary.reloadSettings): the files first, then the same applying, off the emulation
+/// thread.
+void PollReloadSettingsRequest() {
+    static int last_request = 0;
+    char value[PROP_VALUE_MAX]{};
+    const int request =
+        __system_property_get("debug.azahar.reload_settings", value) > 0 ? std::atoi(value) : 0;
+    if (request == last_request) {
+        return;
+    }
+    last_request = request;
+    if (request > 0) {
+        LOG_INFO(Frontend, "Reading the settings files and applying them on request");
+        std::thread([] {
+            auto& system = Core::System::GetInstance();
+            u64 program_id{};
+            if (system.IsPoweredOn()) {
+                system.GetAppLoader().ReadProgramId(program_id);
+            }
+            Config config(program_id);
+            system.ApplySettings();
+            LOG_INFO(Frontend, "Settings files read and applied");
+        }).detach();
+    }
+}
+
 /// Switches the layout of the screens when `debug.azahar.layout` changes, between the single
 /// screen and what it was, the way the app does it for a layout picked in game: on another
 /// thread, the settings applied anew and the framebuffer layout updated.
@@ -661,6 +690,7 @@ void EmuWindow_Android::ReportFrameWork() {
     PollPeekRequest();
     PollMemDumpRequest();
     PollReapplyRequest();
+    PollReloadSettingsRequest();
     PollLayoutRequest();
     PollCameraPickRequest();
 #endif

@@ -154,6 +154,11 @@ void RasterizerCache<T>::TickFrame() {
         Settings::values.custom_textures.GetValue() != use_custom_textures;
 
     if (resolution_scale_changed || use_custom_texture_changed || sample_count_changed) {
+        LOG_INFO(HW_GPU,
+                 "Surfaces dropped for changed settings: resolution scale {}, texture pack {} "
+                 "(now {}), samples {}",
+                 resolution_scale_changed, use_custom_texture_changed,
+                 Settings::values.custom_textures.GetValue() ? "on" : "off", sample_count_changed);
         resolution_scale_factor = scale_factor;
         bottom_scale_factor = bottom_factor;
         sample_count = renderer.GetSampleCount();
