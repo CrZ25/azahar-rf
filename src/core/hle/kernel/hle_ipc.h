@@ -141,6 +141,11 @@ public:
         return id;
     }
 
+    /// Where the buffer is in the requesting process's memory
+    VAddr GetAddress() const {
+        return address;
+    }
+
 private:
     friend class HLERequestContext;
     Memory::MemorySystem* memory;

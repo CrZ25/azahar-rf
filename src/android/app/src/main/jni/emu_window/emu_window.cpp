@@ -27,6 +27,7 @@
 #include "common/hitch_tracker.h"
 #include "core/core.h"
 #include "core/core_timing.h"
+#include "core/file_sys/delay_generator.h"
 #include "core/frontend/camera/factory.h"
 #include "core/frontend/camera/interface.h"
 #include "core/hle/kernel/kernel.h"
@@ -280,6 +281,21 @@ void PollBlockDumpRequest() {
              request);
 }
 
+/// The app's own folder on the shared storage (where the frame dumps go), made if it is not there
+std::string AppFilesDir() {
+    std::string package;
+    if (std::FILE* file = std::fopen("/proc/self/cmdline", "r")) {
+        char data[256]{};
+        const std::size_t read = std::fread(data, 1, sizeof(data) - 1, file);
+        std::fclose(file);
+        package.assign(data, strnlen(data, read));
+    }
+    const std::string dir = fmt::format("/sdcard/Android/data/{}/files", package);
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    return dir;
+}
+
 /// Starts a trace of what the game waits for (Kernel::WaitTrace) when
 /// `debug.azahar.wait_trace` changes to a number of VBlanks: wait-trace.txt and the game's
 /// code next to the frame dumps.
@@ -296,17 +312,7 @@ void PollWaitTraceRequest() {
     if (request <= 0 || !system.IsPoweredOn()) {
         return;
     }
-    std::string package;
-    if (std::FILE* file = std::fopen("/proc/self/cmdline", "r")) {
-        char data[256]{};
-        const std::size_t read = std::fread(data, 1, sizeof(data) - 1, file);
-        std::fclose(file);
-        package.assign(data, strnlen(data, read));
-    }
-    const std::string dir = fmt::format("/sdcard/Android/data/{}/files", package);
-    std::error_code ec;
-    std::filesystem::create_directories(dir, ec);
-    Kernel::WaitTrace::Start(system, static_cast<u32>(request), dir);
+    Kernel::WaitTrace::Start(system, static_cast<u32>(request), AppFilesDir());
 }
 
 /// The words of `text` ("A:B,C:D" or "A,B", hex) as pairs; the second is 0 where there is none
@@ -326,6 +332,50 @@ std::vector<std::pair<u32, u32>> ParseWords(std::string_view text) {
         words.emplace_back(first, second);
     }
     return words;
+}
+
+/// Trace points (Kernel::WaitTrace::ArmPoints) when `debug.azahar.trace_points` changes: "ADDR,..."
+/// (hex), "w:ADDR,..." with the waits of the game's threads as well; empty takes them out and
+/// writes trace-points.txt next to the frame dumps. A value already there when the app starts is
+/// left alone.
+void PollTracePointsRequest() {
+    char value[PROP_VALUE_MAX]{};
+    std::string request =
+        __system_property_get("debug.azahar.trace_points", value) > 0 ? std::string{value} : "";
+    static std::string last = request;
+    if (request == last) {
+        return;
+    }
+    last = request;
+    auto& system = Core::System::GetInstance();
+    if (!system.IsPoweredOn()) {
+        return;
+    }
+    if (request.empty() || request == "0") {
+        Kernel::WaitTrace::DisarmPoints(system);
+        return;
+    }
+    const bool with_waits = request.starts_with("w:");
+    if (with_waits) {
+        request.erase(0, 2);
+    }
+    std::vector<VAddr> addresses;
+    for (const auto& [address, unused] : ParseWords(request)) {
+        addresses.push_back(address);
+    }
+    Kernel::WaitTrace::ArmPoints(system, addresses, with_waits, AppFilesDir());
+}
+
+/// A measuring aid: `debug.azahar.read_slope` = the ns per byte a RomFS read takes in place of the
+/// default (FileSys::debug_romfs_ns_per_byte), 0 or empty for the default
+void PollReadSlopeRequest() {
+    char value[PROP_VALUE_MAX]{};
+    const u32 slope = __system_property_get("debug.azahar.read_slope", value) > 0
+                          ? static_cast<u32>(std::strtoul(value, nullptr, 10))
+                          : 0;
+    if (FileSys::debug_romfs_ns_per_byte.exchange(slope, std::memory_order_relaxed) != slope) {
+        LOG_INFO(Frontend, "RomFS reads take {} ns per byte (0 = the default)", slope);
+    }
 }
 
 /// Writes words into the game's memory when `debug.azahar.poke` changes ("ADDR:VALUE,...",
@@ -604,6 +654,8 @@ void EmuWindow_Android::ReportFrameWork() {
     PollSaveStateRequest();
     PollBlockDumpRequest();
     PollWaitTraceRequest();
+    PollTracePointsRequest();
+    PollReadSlopeRequest();
     PollPokeRequest();
     PollWatchRequest();
     PollPeekRequest();

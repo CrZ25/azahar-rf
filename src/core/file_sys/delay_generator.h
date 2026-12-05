@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <boost/serialization/base_object.hpp>
 #include <boost/serialization/export.hpp>
@@ -18,6 +19,12 @@ private:                                                                        
     friend class boost::serialization::access;
 
 namespace FileSys {
+
+#ifdef CITRA_ENABLE_TRACE_MARKERS
+/// Profile builds, a measuring aid: the ns per byte a RomFS read takes in place of the default,
+/// 0 for the default (debug.azahar.read_slope on Android)
+inline std::atomic<u32> debug_romfs_ns_per_byte{0};
+#endif
 
 class DelayGenerator {
 public:

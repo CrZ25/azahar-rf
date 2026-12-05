@@ -32,6 +32,11 @@ u64 RomFSDelayGenerator::GetReadDelayNs(std::size_t length) {
     // on it (Settings::game_card_read_timing).
     static constexpr u64 game_card_slope(450);
     u64 slope_now = Settings::values.game_card_read_timing.GetValue() ? game_card_slope : slope;
+#ifdef CITRA_ENABLE_TRACE_MARKERS
+    if (const u32 tried = debug_romfs_ns_per_byte.load(std::memory_order_relaxed)) {
+        slope_now = tried;
+    }
+#endif
     return std::max<u64>(static_cast<u64>(length) * slope_now + offset, minimum);
 }
 

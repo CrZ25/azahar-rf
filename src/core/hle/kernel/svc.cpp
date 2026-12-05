@@ -2490,6 +2490,12 @@ void SVC::CallSVC(u32 immediate) {
     DEBUG_ASSERT_MSG(kernel.GetCurrentProcess()->status == ProcessStatus::Running,
                      "Running threads from exiting processes is unimplemented");
 
+    // Profile builds: a trace point (no ticks for it: the game's timing stays as it was)
+    if (immediate == 0xFE && WaitTrace::HitPoint(system)) {
+        system.perf_stats->EndSVCProcessing();
+        return;
+    }
+
     const FunctionDef* info = GetSVCInfo(immediate);
     LOG_TRACE(Kernel_SVC, "calling {}", info->name);
     if (info) {

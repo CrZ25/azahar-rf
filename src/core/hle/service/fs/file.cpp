@@ -14,6 +14,7 @@
 #include "core/hle/kernel/client_session.h"
 #include "core/hle/kernel/event.h"
 #include "core/hle/kernel/server_session.h"
+#include "core/hle/kernel/wait_trace.h"
 #include "core/hle/service/fs/file.h"
 
 SERIALIZE_EXPORT_IMPL(Service::FS::File)
@@ -54,6 +55,22 @@ File::File(Kernel::KernelSystem& kernel)
     RegisterHandlers(functions);
 }
 
+#ifdef CITRA_ENABLE_TRACE_MARKERS
+/// Profile builds, a checking aid (Service.FS:Debug in debug.azahar.log_more): every read of a file
+/// as it is handed to the game, where in its memory it goes and what its first bytes are
+static void LogRead(const std::string& name, const char* how, u64 offset, u32 length,
+                    std::size_t read_size, const Kernel::MappedBuffer& buffer, const u8* data) {
+    std::string first;
+    for (std::size_t i = 0; i < std::min<std::size_t>(read_size, 8); i++) {
+        first += fmt::format("{:02X}", data[i]);
+    }
+    LOG_DEBUG(Service_FS,
+              "Read {} {}: offset {:#x} length {:#x} -> {:#x} bytes into {:08X} (buffer of {:#x}), "
+              "first bytes {}",
+              name, how, offset, length, read_size, buffer.GetAddress(), buffer.GetSize(), first);
+}
+#endif
+
 void File::Read(Kernel::HLERequestContext& ctx) {
     IPC::RequestParser rp(ctx);
     u64 offset = rp.Pop<u64>();
@@ -77,6 +94,15 @@ void File::Read(Kernel::HLERequestContext& ctx) {
     }
 
     const bool allows_cache_reads = backend->AllowsCachedReads();
+#ifdef CITRA_ENABLE_TRACE_MARKERS
+    if (Kernel::WaitTrace::PointsArmed()) {
+        Kernel::WaitTrace::NotePoint(
+            Core::System::GetInstance(), "FSQ",
+            fmt::format("{} offset={:#x} length={:#x} cached={} ready={}", GetName(), offset,
+                        length, allows_cache_reads,
+                        allows_cache_reads && backend->CacheReady(offset, length)));
+    }
+#endif
 
     // Conventional reading if the backend does not support cache.
     // Do not use asynchronous operations on file reads, as in most cases
@@ -96,6 +122,9 @@ void File::Read(Kernel::HLERequestContext& ctx) {
             buffer.Write(data.get(), 0, read_size);
             rb.Push(ResultSuccess);
             rb.Push<u32>(static_cast<u32>(read_size));
+#ifdef CITRA_ENABLE_TRACE_MARKERS
+            LogRead(GetName(), "at once", offset, length, read_size, buffer, data.get());
+#endif
         }
         rb.PushMappedBuffer(buffer);
 
@@ -116,9 +145,18 @@ void File::Read(Kernel::HLERequestContext& ctx) {
         Kernel::MappedBuffer* buffer;
         std::unique_ptr<u8[]> data;
         std::size_t read_size;
+        // (profile builds: the delay asked for and the host's time for the read, in ns)
+        s64 delay_ns{};
+        s64 host_ns{};
+#ifdef CITRA_ENABLE_TRACE_MARKERS
+        std::string name;
+#endif
     };
 
     auto async_data = std::make_shared<AsyncData>();
+#ifdef CITRA_ENABLE_TRACE_MARKERS
+    async_data->name = GetName();
+#endif
     async_data->buffer = &rp.PopMappedBuffer();
     async_data->length = length;
     async_data->offset = offset;
@@ -157,8 +195,12 @@ void File::Read(Kernel::HLERequestContext& ctx) {
                               async_data->length, time_took, read_delay);
                 }
                 */
-                return static_cast<s64>((read_delay > time_took) ? (read_delay - time_took) : 0);
+                async_data->host_ns = time_took;
+                async_data->delay_ns =
+                    static_cast<s64>((read_delay > time_took) ? (read_delay - time_took) : 0);
+                return async_data->delay_ns;
             } else {
+                async_data->delay_ns = read_delay;
                 return static_cast<s64>(read_delay);
             }
         },
@@ -171,7 +213,25 @@ void File::Read(Kernel::HLERequestContext& ctx) {
                 async_data->buffer->Write(async_data->data.get(), 0, async_data->read_size);
                 rb.Push(ResultSuccess);
                 rb.Push<u32>(static_cast<u32>(async_data->read_size));
+#ifdef CITRA_ENABLE_TRACE_MARKERS
+                LogRead(async_data->name,
+                        async_data->cache_ready ? "from the cache" : "on a worker",
+                        async_data->offset, async_data->length, async_data->read_size,
+                        *async_data->buffer, async_data->data.get());
+#endif
             }
+#ifdef CITRA_ENABLE_TRACE_MARKERS
+            if (Kernel::WaitTrace::PointsArmed()) {
+                Kernel::WaitTrace::NotePoint(
+                    Core::System::GetInstance(), "FSD",
+                    fmt::format("{} offset={:#x} length={:#x} into={:08X} delay={:.3f}ms "
+                                "host={:.3f}ms {}",
+                                async_data->name, async_data->offset, async_data->length,
+                                async_data->buffer->GetAddress(), async_data->delay_ns / 1e6,
+                                async_data->host_ns / 1e6,
+                                async_data->cache_ready ? "cache" : "worker"));
+            }
+#endif
             rb.PushMappedBuffer(*async_data->buffer);
         },
         really_async);
