@@ -85,6 +85,11 @@ enum class BooleanSetting(
         CitraSettings.SECTION_DEBUG,
         false
     ),
+    GAME_CARD_READ_TIMING(
+        SettingKeys.game_card_read_timing(),
+        CitraSettings.SECTION_DEBUG,
+        false
+    ),
     REQUIRED_ONLINE_LLE_MODULES(
         SettingKeys.enable_required_online_lle_modules(),
         CitraSettings.SECTION_SYSTEM,

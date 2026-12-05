@@ -134,6 +134,7 @@ foreach(KEY IN ITEMS
     "use_gdbstub"
     "gdbstub_port"
     "instant_debug_log"
+    "game_card_read_timing"
     "enable_rpc_server"
     "log_filter"
     "log_regex_filter"

@@ -2,12 +2,14 @@
 // Licensed under GPLv2 or any later version
 // Refer to the misc/licenses/gplv2.txt file included.
 
+#include <algorithm>
 #include <cstring>
 #include <memory>
 #include <utility>
 #include "common/archives.h"
 #include "common/common_types.h"
 #include "common/logging/log.h"
+#include "common/settings.h"
 #include "core/file_sys/ivfc_archive.h"
 
 SERIALIZE_EXPORT_IMPL(FileSys::IVFCFile)
@@ -17,6 +19,21 @@ SERIALIZE_EXPORT_IMPL(FileSys::RomFSDelayGenerator)
 SERIALIZE_EXPORT_IMPL(FileSys::ExeFSDelayGenerator)
 
 namespace FileSys {
+
+u64 RomFSDelayGenerator::GetReadDelayNs(std::size_t length) {
+    // The delay was measured on O3DS and O2DS with
+    // https://gist.github.com/B3n30/ac40eac20603f519ff106107f4ac9182
+    // from the results the average of each length was taken.
+    static constexpr u64 slope(94);
+    static constexpr u64 offset(582778);
+    static constexpr u64 minimum(663124);
+    // That test read the start of its own RomFS over and over, from a title installed on the SD
+    // card: about 10 MB a second. A game card gives about 2 MB a second, and a game can depend
+    // on it (Settings::game_card_read_timing).
+    static constexpr u64 game_card_slope(450);
+    u64 slope_now = Settings::values.game_card_read_timing.GetValue() ? game_card_slope : slope;
+    return std::max<u64>(static_cast<u64>(length) * slope_now + offset, minimum);
+}
 
 IVFCArchive::IVFCArchive(std::shared_ptr<RomFSReader> file,
                          std::unique_ptr<DelayGenerator> delay_generator_)

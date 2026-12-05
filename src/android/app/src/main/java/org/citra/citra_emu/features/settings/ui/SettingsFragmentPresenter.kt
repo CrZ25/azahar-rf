@@ -2397,6 +2397,16 @@ class SettingsFragmentPresenter(
                     BooleanSetting.DETERMINISTIC_ASYNC_OPERATIONS.defaultValue
                 )
             )
+            add(
+                SwitchSetting(
+                    editingSettings,
+                    BooleanSetting.GAME_CARD_READ_TIMING,
+                    R.string.game_card_read_timing,
+                    R.string.game_card_read_timing_description,
+                    BooleanSetting.GAME_CARD_READ_TIMING.key,
+                    BooleanSetting.GAME_CARD_READ_TIMING.defaultValue
+                )
+            )
         }
     }
 

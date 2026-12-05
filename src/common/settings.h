@@ -751,6 +751,11 @@ struct Values {
     Setting<bool> use_gdbstub{false, Keys::use_gdbstub};
     Setting<u16> gdbstub_port{24689, Keys::gdbstub_port};
     Setting<bool> instant_debug_log{false, Keys::instant_debug_log};
+    /// Reads of a game's data take as long as they do from a game card (about 2 MB a second),
+    /// not as long as they do from the SD card. Loading takes several times longer with it. A
+    /// game can depend on it: Ridge Racer 3D's loader drops queued files when a read is done
+    /// within one pass of its main loop (FileSys::RomFSDelayGenerator)
+    Setting<bool> game_card_read_timing{false, Keys::game_card_read_timing};
     Setting<bool> enable_rpc_server{false, Keys::enable_rpc_server};
     Setting<bool> toggle_unique_data_console_type{false, Keys::toggle_unique_data_console_type};
     Setting<bool> enable_exception_handler{false, Keys::enable_exception_handler};

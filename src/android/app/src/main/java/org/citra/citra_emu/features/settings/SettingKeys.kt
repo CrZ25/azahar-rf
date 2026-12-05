@@ -122,6 +122,7 @@ object SettingKeys {
     external fun use_gdbstub(): String
     external fun gdbstub_port(): String
     external fun instant_debug_log(): String
+    external fun game_card_read_timing(): String
     external fun enable_rpc_server(): String
     external fun toggle_unique_data_console_type(): String
     external fun log_filter(): String

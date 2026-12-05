@@ -715,6 +715,11 @@ static const char* android_config_default_file_content = (BOOST_HANA_STRING(R"(
 # 0: Off (default), 1: On
 )") DECLARE_KEY(deterministic_async_operations) BOOST_HANA_STRING(R"(
 
+# Reads of a game's data take as long as they do from a game card, not from the SD card
+# Loading takes several times longer. Some games' loading depends on it (Ridge Racer 3D).
+# 0 (default): Off, 1: On
+)") DECLARE_KEY(game_card_read_timing) BOOST_HANA_STRING(R"(
+
 # To LLE a service module add "LLE\<module name>=true"
 
 [WebService]
