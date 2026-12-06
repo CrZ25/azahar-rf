@@ -82,6 +82,9 @@ public:
     std::pair<PAddr, PAddr> MemoryWithPartsLeftBehind() const override {
         return runtime.PartsLeftBehind();
     }
+    bool HoldsNewer(PAddr addr, u32 size) const override {
+        return res_cache.HoldsNewer(addr, size);
+    }
     bool TakeLeftOutDraw(LeftOutDraw& draw) override {
         if (left_out_draw.why == 0) {
             return false;

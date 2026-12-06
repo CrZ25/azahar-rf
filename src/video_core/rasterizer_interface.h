@@ -149,6 +149,12 @@ public:
         return {0, 0};
     }
 
+    /// Whether the renderer holds a picture of the stretch newer than the guest memory: one the
+    /// GPU drew or copied there, which has not been written back for the game to read
+    virtual bool HoldsNewer([[maybe_unused]] PAddr addr, [[maybe_unused]] u32 size) const {
+        return false;
+    }
+
     /// Where the texels lie that the draw that comes next can take from its texture units, so
     /// that a renderer fetches only what the draw can reach of such a target. Said again, with
     /// none, after the draw.

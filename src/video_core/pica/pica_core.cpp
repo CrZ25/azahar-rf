@@ -2129,10 +2129,32 @@ PicaCore::WideScales PicaCore::DecideWideScales(bool is_indexed) {
                                   rasterizer.viewport_corner.y == 0;
     if (wide_keeps_flat_shape && whole_top_screen) {
         scales.flat = factor;
+        // A draw that takes a picture the GPU made works on the screen's picture: a blur, a
+        // glow, the scene laid over again with them. Its places are the picture's. Fire Emblem:
+        // Awakening's cutscenes copy the scene out, draw smaller copies of it into a corner of
+        // the screen's buffer, copy those out, and lay the scene and its blur over the whole
+        // screen; squeezed, the copies were taken from the wrong places (the blur came in
+        // bands) and the last draw left the screen's sides unblurred. The HUD's pictures are
+        // the game's own.
+        const auto textures = regs.internal.texturing.GetTextures();
+        const bool takes_gpu_picture = std::ranges::any_of(textures, [this](const auto& texture) {
+            using Format = TexturingRegs::TextureFormat;
+            if (!texture.enabled || texture.format >= Format::ETC1) {
+                return false;
+            }
+            const u32 size = texture.config.width * texture.config.height *
+                             TexturingRegs::NibblesPerPixel(texture.format) / 2;
+            return size != 0 &&
+                   this->rasterizer->HoldsNewer(texture.config.GetPhysicalAddress(), size);
+        });
+        if (takes_gpu_picture) {
+            scales.flat = 1.f;
+            wide_counts[5]++;
+        }
         // A small draw may be the kind that fills the screen from side to side: a fade, a
         // flash, a film. (Also asked of one while the game's projection is among the
         // uniforms: games leave it there while they draw flat.)
-        if (regs.internal.pipeline.num_vertices <= 6) {
+        else if (regs.internal.pipeline.num_vertices <= 6) {
             DrawBox box;
             const WideScales before = std::exchange(wide_scales, WideScales{});
             const bool boxed = SmallDrawBox(is_indexed, box);
@@ -2151,10 +2173,11 @@ PicaCore::WideScales PicaCore::DecideWideScales(bool is_indexed) {
                  "Top screen of another shape (factor {:.4f}): of the last {} draws {} carried "
                  "the game's projection and have their vertices with perspective squeezed, {} "
                  "onto the whole top screen have those without squeezed about the middle, {} "
-                 "small ones are left to fill the screen from side to side; besides those, {} "
-                 "onto the bottom screen are left as they are",
+                 "small ones are left to fill the screen from side to side, {} flat ones take a "
+                 "picture the GPU made and are left as they are; besides those, {} onto the "
+                 "bottom screen are left as they are",
                  factor, wide_counts[0], wide_counts[1], wide_counts[2], wide_counts[3],
-                 wide_counts[4]);
+                 wide_counts[5], wide_counts[4]);
         wide_counts = {};
     }
 #endif

@@ -142,7 +142,9 @@ public:
     ///  - y of vertices without, for draws onto the whole top screen: what is drawn flat (the
     ///    HUD, positions the game worked out for the screen) keeps its proportions about the
     ///    middle. Not a draw of up to two triangles from one side to the other: a fade, a
-    ///    background, a film, which goes on filling the screen.
+    ///    background, a film, which goes on filling the screen. Nor a draw that takes a picture
+    ///    the GPU made: one that works on the screen's picture (a blur, a glow), whose places
+    ///    are the picture's.
     /// Never a draw onto the bottom screen (a viewport of its size): it keeps its own shape.
     /// A file for a game, load/mods/<title id>/widescreen.txt, can say "widen = off",
     /// "hud = stretch" and "ratio = 3.3333": a further ratio the two scale terms of its
@@ -328,8 +330,9 @@ private:
     std::array<f32, 4> wide_ratios{5.f / 3.f, 0.f, 0.f, 0.f};
     /// For the log of profiling builds: draws decided on, those given a scale for vertices
     /// with perspective, those given one for vertices without, small ones left to fill the
-    /// screen from side to side, and besides those the draws onto the bottom screen
-    std::array<u32, 5> wide_counts{};
+    /// screen from side to side, besides those the draws onto the bottom screen, and the flat
+    /// ones left as they are because they take a picture the GPU made
+    std::array<u32, 6> wide_counts{};
 
     static constexpr u32 FIRST_VERTEX_REG = 0x200;
     static constexpr u32 MAX_BATCHED_DRAWS = 128;
