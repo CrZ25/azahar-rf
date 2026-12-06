@@ -1682,11 +1682,26 @@ void RasterizerCache<T>::ApplyDownscaledTargetScale(SurfaceParams& color_params,
             // what gets displayed, and it keeps the full scale.
             target.half_x = !target.used_at_full_size;
             target.half_y = !target.used_at_full_size && !target.shrunk_x;
+            // That use was of what was drawn through the viewports since the use before
+            for (std::size_t i = 0; i < target.drawn_count; i++) {
+                target.NoteOutcome(target.drawn[i], target.half_x, target.half_y);
+            }
+            target.drawn_count = 0;
             target.shrunk_x = target.shrunk_xy = target.used_at_full_size = false;
         }
+        target.NoteDrawn(viewport);
+        // A draw through a viewport whose pictures were used before goes by that use, not by
+        // the last use of the target, which can have been of another screen's picture (Majora's
+        // Mask 3D's bottom screen was drawn at half its height, and its top screen at full size)
+        bool target_half_x = target.half_x;
+        bool target_half_y = target.half_y;
+        if (const auto* outcome = target.OutcomeOf(viewport)) {
+            target_half_x = outcome->half_x;
+            target_half_y = outcome->half_y;
+        }
         found = true;
-        half_x = half_x && target.half_x;
-        half_y = half_y && target.half_y;
+        half_x = half_x && target_half_x;
+        half_y = half_y && target_half_y;
     }
     if (!found) {
         return;

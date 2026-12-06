@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <functional>
 #include <list>
@@ -535,6 +536,56 @@ private:
         bool shrunk_x;
         bool shrunk_xy;
         bool used_at_full_size;
+
+        // What became of the pictures drawn through each viewport. A game can draw both
+        // screens into one buffer, each through its own viewport, and shrink only one of them:
+        // Majora's Mask 3D draws its top screen through 480x400 and shrinks it, then its bottom
+        // screen through 240x320 into the same rows and shows that as it is. What was done with
+        // the buffer last is then what was done with the other screen's picture.
+        struct ViewportOutcome {
+            Common::Rectangle<u32> viewport;
+            bool half_x;
+            bool half_y;
+        };
+        static constexpr std::size_t MAX_VIEWPORTS = 4;
+        // The viewports drawn through since the target was last used
+        std::array<Common::Rectangle<u32>, MAX_VIEWPORTS> drawn{};
+        std::size_t drawn_count = 0;
+        // The last outcome of each, the oldest given up first
+        std::array<ViewportOutcome, MAX_VIEWPORTS> outcomes{};
+        std::size_t outcome_count = 0;
+
+        void NoteDrawn(const Common::Rectangle<u32>& viewport) {
+            for (std::size_t i = 0; i < drawn_count; i++) {
+                if (drawn[i] == viewport) {
+                    return;
+                }
+            }
+            if (drawn_count < MAX_VIEWPORTS) {
+                drawn[drawn_count++] = viewport;
+            }
+        }
+        void NoteOutcome(const Common::Rectangle<u32>& viewport, bool x, bool y) {
+            std::size_t i = 0;
+            while (i < outcome_count && outcomes[i].viewport != viewport) {
+                i++;
+            }
+            if (i == MAX_VIEWPORTS) {
+                std::shift_left(outcomes.begin(), outcomes.end(), 1);
+                i = MAX_VIEWPORTS - 1;
+            } else if (i == outcome_count) {
+                outcome_count++;
+            }
+            outcomes[i] = ViewportOutcome{viewport, x, y};
+        }
+        const ViewportOutcome* OutcomeOf(const Common::Rectangle<u32>& viewport) const {
+            for (std::size_t i = 0; i < outcome_count; i++) {
+                if (outcomes[i].viewport == viewport) {
+                    return &outcomes[i];
+                }
+            }
+            return nullptr;
+        }
     };
     DownscaledTarget* FindDownscaledTarget(const SurfaceParams& rows);
     /// Remembers how the source of a display transfer was scaled
