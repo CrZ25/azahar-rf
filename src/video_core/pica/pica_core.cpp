@@ -2098,6 +2098,22 @@ PicaCore::WideScales PicaCore::DecideWideScales(bool is_indexed) {
         return scales;
     }
 
+    // Nothing onto the bottom screen (a viewport of its size, either way round): it is shown in
+    // its own shape, only the top screen is wider. A game can leave its scene's projection among
+    // the uniforms while it draws the bottom screen with a camera of its own: The Legend of
+    // Zelda: A Link Between Worlds draws its bottom screen's menus with perspective (4:3) while
+    // the scene's 5:3 stays where it was, and squeezed with it they lost 10 pixels at each side.
+    const auto& rasterizer = regs.internal.rasterizer;
+    const f32 half_width = f24::FromRaw(rasterizer.viewport_size_x).ToFloat32();
+    const f32 half_height = f24::FromRaw(rasterizer.viewport_size_y).ToFloat32();
+    if ((half_width == 120.f && half_height == 160.f) ||
+        (half_width == 160.f && half_height == 120.f)) {
+#ifdef CITRA_ENABLE_TRACE_MARKERS
+        wide_counts[4]++;
+#endif
+        return scales;
+    }
+
     if (wide_epoch_seen != vs_setup.uniforms_epoch) {
         wide_epoch_seen = vs_setup.uniforms_epoch;
         wide_axis = FindProjectionAxis(vs_setup.uniforms, wide_ratios);
@@ -2108,9 +2124,7 @@ PicaCore::WideScales PicaCore::DecideWideScales(bool is_indexed) {
         scales.y = factor;
     }
 
-    const auto& rasterizer = regs.internal.rasterizer;
-    const bool whole_top_screen = f24::FromRaw(rasterizer.viewport_size_x).ToFloat32() == 120.f &&
-                                  f24::FromRaw(rasterizer.viewport_size_y).ToFloat32() == 200.f &&
+    const bool whole_top_screen = half_width == 120.f && half_height == 200.f &&
                                   rasterizer.viewport_corner.x == 0 &&
                                   rasterizer.viewport_corner.y == 0;
     if (wide_keeps_flat_shape && whole_top_screen) {
@@ -2137,8 +2151,10 @@ PicaCore::WideScales PicaCore::DecideWideScales(bool is_indexed) {
                  "Top screen of another shape (factor {:.4f}): of the last {} draws {} carried "
                  "the game's projection and have their vertices with perspective squeezed, {} "
                  "onto the whole top screen have those without squeezed about the middle, {} "
-                 "small ones are left to fill the screen from side to side",
-                 factor, wide_counts[0], wide_counts[1], wide_counts[2], wide_counts[3]);
+                 "small ones are left to fill the screen from side to side; besides those, {} "
+                 "onto the bottom screen are left as they are",
+                 factor, wide_counts[0], wide_counts[1], wide_counts[2], wide_counts[3],
+                 wide_counts[4]);
         wide_counts = {};
     }
 #endif
