@@ -13,6 +13,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <string>
+#include <vector>
+#include <elf.h>
 #include <sys/mman.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -64,6 +67,48 @@ std::uint64_t Now() {
     timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return std::uint64_t(ts.tv_sec) * 1000000000ull + ts.tv_nsec;
+}
+
+/// Where the runner's own code has the instruction for a call to the host's kernel (`svc #0`)
+/// when it runs, as its file says; 0 if none is found
+std::uint32_t RunnerCallInstruction(const char* path) {
+    std::FILE* const file = std::fopen(path, "rb");
+    if (!file) {
+        return 0;
+    }
+    std::vector<std::uint8_t> bytes;
+    std::uint8_t part[4096];
+    for (std::size_t got; (got = std::fread(part, 1, sizeof(part), file)) != 0;) {
+        bytes.insert(bytes.end(), part, part + got);
+    }
+    std::fclose(file);
+    Elf32_Ehdr header;
+    if (bytes.size() < sizeof(header)) {
+        return 0;
+    }
+    std::memcpy(&header, bytes.data(), sizeof(header));
+    for (std::size_t i = 0; i < header.e_phnum; i++) {
+        Elf32_Phdr segment;
+        const std::size_t at = header.e_phoff + i * sizeof(segment);
+        if (at + sizeof(segment) > bytes.size()) {
+            return 0;
+        }
+        std::memcpy(&segment, bytes.data() + at, sizeof(segment));
+        if (segment.p_type != PT_LOAD || !(segment.p_flags & PF_X)) {
+            continue;
+        }
+        for (std::uint32_t offset = 0; offset + 4 <= segment.p_filesz; offset += 4) {
+            std::uint32_t word = 0;
+            if (segment.p_offset + offset + 4 > bytes.size()) {
+                break;
+            }
+            std::memcpy(&word, bytes.data() + segment.p_offset + offset, 4);
+            if (word == 0xEF000000u) {
+                return segment.p_vaddr + offset;
+            }
+        }
+    }
+    return 0;
 }
 
 } // namespace
@@ -142,6 +187,8 @@ int main(int argc, char** argv) {
                 0xEEF13A10,   // vmrs r3, fpscr
                 0xEF000018,   // svc 0x18
                 0xEAFFFFFA}); // b .-16
+    put(0xC00, {0xE3A07014,   // mov r7, #20   (the host's getpid: not a call the runner makes)
+                0xE12FFF14}); // bx r4         (to a `svc #0` of the runner's own code)
     put(0x600, {0xEF000037,   // svc 0x37
                 0xE3A01902,   // mov r1, #0x8000
                 0xE38114FF,   // orr r1, r1, #0xFF000000
@@ -908,6 +955,29 @@ int main(int argc, char** argv) {
     s = host->Run(0, 5'000'000);
     Show(s, c);
     Check(s.reason == NCE_STOP_FAULT && s.arg == 0x00200000, "store into the unmapped page");
+
+    std::printf("a host call from the runner's own code (last: it ends the runner):\n");
+    {
+        // The program runs as the host's own instructions, so it can jump into the runner's code
+        // with registers of its choice, and that code has the instruction for a call to the
+        // host's kernel. Made from there, only the runner's own calls go through: any other ends
+        // the runner, and nothing was called.
+        const std::uint32_t call = RunnerCallInstruction(argv[1]);
+        std::printf("  the runner has the instruction at %08X\n", call);
+        Check(call != 0, "the runner's code has the instruction");
+        if (call != 0) {
+            c.regs[4] = call;
+            c.regs[15] = 0x00100C00;
+            c.cpsr = 0x10;
+            s = host->Run(0, 5'000'000);
+            const std::string message = host->Message();
+            std::printf("  the runner %s, its last words: %s\n", s.dead ? "ended" : "goes on",
+                        message.empty() ? "(none)" : message.c_str());
+            Check(s.dead, "the runner ends at a call that is not its own");
+            Check(message.find("does not make, 0x00000014") != std::string::npos,
+                  "and says which call it was");
+        }
+    }
 
     std::printf("%s (%d failed)\n", failures ? "FAILED" : "ALL OK", failures);
     host.reset();

@@ -29,6 +29,7 @@ typedef uint64_t u64;
 
 // ---- System calls (ARM EABI numbers) --------------------------------------------------------
 
+#define NR_restart_syscall 0
 #define NR_exit 1
 #define NR_write 4
 #define NR_close 6
@@ -1750,6 +1751,12 @@ struct NceCore* nce_svc_from_stub(u32 number) {
 }
 
 static void on_signal(int sig, struct siginfo32* si, struct ucontext32* uc) {
+    // A call the filter turned away that was not made from the emulated address space
+    // (install_filter): none of the runner's own, so the program has got into the runner's code
+    // or brought its own up here. Nothing was called, and there is nothing to go on with.
+    if (sig == SIGSYS && uc->mc.r[15] > NCE_GUEST_TOP) {
+        fail("nce: a system call the runner does not make,", si->field1);
+    }
     u32 here;
     struct ThreadInfo* ti = (struct ThreadInfo*)((u32)&here & ~(ALT_STACK_SIZE - 1));
     if (ti->magic != THREAD_MAGIC) {
@@ -1815,7 +1822,10 @@ static void on_signal(int sig, struct siginfo32* si, struct ucontext32* uc) {
         load_guest(core, ti, uc);
         return;
     }
-    if (pc >= NCE_GUEST_TOP || pc < NCE_GUEST_BOTTOM) {
+    // (a turned-away call's address is behind its instruction: the last one of the emulated
+    // address space has NCE_GUEST_TOP itself, as the filter has it)
+    const u32 at = sig == SIGSYS ? pc - 1 : pc;
+    if (at >= NCE_GUEST_TOP || at < NCE_GUEST_BOTTOM) {
         // Only the runner's own code runs up there and in the stubs, and nothing of it should
         // fault. A stub's call stops the run anyway, unless the runner answers it itself: the
         // next such call is handed over then (nce_svc_fast), and the emulator asks again should
@@ -1975,6 +1985,8 @@ static void* map_anonymous(u32 size, u32 alignment) {
     return (void*)aligned;
 }
 
+static void install_filter(void);
+
 /// The thread that runs the programs of all cores, one at a time as the emulator asks
 static void core_main(u32 index) {
     // Its signal stack, with what the handler needs at its bottom
@@ -2002,6 +2014,8 @@ static void core_main(u32 index) {
         // (this thread only; refused where the system does not allow it, and then as it was)
         sys3(NR_setpriority, PRIO_PROCESS, 0, ctl->thread_nice);
     }
+    // Set up: from here on only the calls a thread that runs programs makes
+    install_filter();
     __atomic_store_n(&ctl->hand.thread_id, ti->tid, __ATOMIC_SEQ_CST);
 
     ti->core = wait_command(__atomic_load_n(&ctl->hand.status, __ATOMIC_ACQUIRE));
@@ -2157,24 +2171,97 @@ struct sock_fprog {
     const struct sock_filter* filter;
 };
 
+/// What the filter is shown of a call: its number, the kind of program, the address behind its
+/// instruction, and its arguments (the low words)
+#define CALL_NUMBER 0
+#define CALL_ARCH 4
+#define CALL_ADDRESS 8
+#define CALL_ARG(n) (16 + 8 * (n))
+#define F_LOAD 0x20 // the accumulator from the call's data at k
+#define F_JEQ 0x15  // jump if it equals k
+#define F_JGT 0x25  // jump if it is above k
+#define F_RET 0x06  // the verdict k
+/// Where a jump goes while the filter is written: the two verdicts at its end (any other value is
+/// how many instructions it skips)
+#define TO_ALLOW 0xFEu
+#define TO_REFUSE 0xFFu
+
+/// The calls the thread may make from now on. The kernel keeps to it whatever becomes of the
+/// runner's memory, and it cannot be taken off again.
+///
+/// The emulated program's code is the host's own instructions here, and nothing keeps it out of
+/// the runner's: it can jump to them with registers of its choice, write the stubs, and read and
+/// write all the runner has. So where a call comes from says little:
+/// - one from the emulated address space is turned away to SIGSYS and is the program's
+///   supervisor call (on_signal);
+/// - from anywhere else only what the runner itself calls once it runs programs goes through, by
+///   number, and by its arguments where it could reach further than the runner's own memory, its
+///   own threads and the emulator's memory it was given. None of them opens a file, a socket or
+///   another process, so there is nothing beyond those to get at. Any other call is turned away
+///   too, and ends the runner (on_signal): the emulator goes on with its JIT.
+/// Each of the runner's two threads installs it when it is set up, before a program can run.
 static void install_filter(void) {
-    // A call made from the emulated program's code is turned away to SIGSYS; the runner's own
-    // pass
-    static const struct sock_filter filter[] = {
-        {0x20, 0, 0, 4},                         // ld arch
-        {0x15, 0, 3, AUDIT_ARCH_ARM},            // jeq ARM, else allow
-        {0x20, 0, 0, 8},                         // ld instruction_pointer (low word)
-        {0x35, 1, 0, NCE_GUEST_TOP},             // jge GUEST_TOP: allow
-        {0x06, 0, 0, SECCOMP_RET_TRAP},          // ret trap
-        {0x06, 0, 0, SECCOMP_RET_ALLOW},         // ret allow
-    };
-    static const struct sock_fprog prog = {sizeof(filter) / sizeof(filter[0]), 0, filter};
+    struct sock_filter filter[40];
+    u32 n = 0;
+#define F(code_, jt_, jf_, k_)                                                                     \
+    filter[n++] = (struct sock_filter){(u16)(code_), (u8)(jt_), (u8)(jf_), (u32)(k_)}
+    F(F_LOAD, 0, 0, CALL_ARCH);
+    F(F_JEQ, 0, TO_REFUSE, AUDIT_ARCH_ARM);
+    // (the address is behind the instruction: the call at the very end of the emulated address
+    // space has NCE_GUEST_TOP itself)
+    F(F_LOAD, 0, 0, CALL_ADDRESS);
+    F(F_JGT, 1, 0, NCE_GUEST_TOP);
+    F(F_RET, 0, 0, SECCOMP_RET_TRAP);
+    F(F_LOAD, 0, 0, CALL_NUMBER);
+    // Whatever their arguments: the return from a signal's handler, and a call the kernel makes
+    // again itself after it stopped the thread in one; the runner's own memory; its own
+    // registers and times; and its end
+    static const u32 any[] = {NR_rt_sigreturn, NR_restart_syscall, NR_mprotect,
+                              NR_mremap,       NR_munmap,          NR_ARM_cacheflush,
+                              NR_ARM_set_tls,  NR_rt_sigprocmask,  NR_getppid,
+                              NR_getrusage,    NR_exit_group};
+    for (u32 i = 0; i < sizeof(any) / sizeof(any[0]); i++) {
+        F(F_JEQ, TO_ALLOW, 0, any[i]);
+    }
+    // A wait for a word or a wake of those who wait (the other operations are not the runner's)
+    F(F_JEQ, 0, 2, NR_futex);
+    F(F_LOAD, 0, 0, CALL_ARG(1));
+    F(F_JGT, TO_REFUSE, TO_ALLOW, FUTEX_WAKE);
+    // Memory of no file, or of the emulator's
+    F(F_JEQ, 0, 3, NR_mmap2);
+    F(F_LOAD, 0, 0, CALL_ARG(4));
+    F(F_JEQ, TO_ALLOW, 0, 0xFFFFFFFFu);
+    F(F_JEQ, TO_ALLOW, TO_REFUSE, NCE_FD_BACKING);
+    // A signal to one of the runner's own threads
+    F(F_JEQ, 0, 2, NR_tgkill);
+    F(F_LOAD, 0, 0, CALL_ARG(0));
+    F(F_JEQ, TO_ALLOW, TO_REFUSE, runner_pid);
+    // Its last words (fail)
+    F(F_JEQ, 0, 2, NR_write);
+    F(F_LOAD, 0, 0, CALL_ARG(0));
+    F(F_JEQ, TO_ALLOW, TO_REFUSE, 2);
+    const u32 refuse = n;
+    F(F_RET, 0, 0, SECCOMP_RET_TRAP);
+    const u32 allow = n;
+    F(F_RET, 0, 0, SECCOMP_RET_ALLOW);
+#undef F
+    for (u32 i = 0; i < n; i++) {
+        if ((filter[i].code & 0x07u) != 0x05u) {
+            continue;
+        }
+        if (filter[i].jt >= TO_ALLOW) {
+            filter[i].jt = (u8)((filter[i].jt == TO_ALLOW ? allow : refuse) - (i + 1));
+        }
+        if (filter[i].jf >= TO_ALLOW) {
+            filter[i].jf = (u8)((filter[i].jf == TO_ALLOW ? allow : refuse) - (i + 1));
+        }
+    }
+    const struct sock_fprog prog = {(u16)n, 0, filter};
     sys5(NR_prctl, PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
     const long r = sys5(NR_prctl, PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog, 0, 0);
     if (r != 0) {
         fail("nce: no seccomp filter", (u32)-r);
     }
-    ctl->features |= NCE_FEATURE_HAS_SECCOMP;
 }
 
 static void probe_fpscr(void) {
@@ -2288,8 +2375,10 @@ void nce_main(void) {
 
     probe_fpscr();
     install_handlers();
-    install_filter();
     start_core(0);
+    // (the thread for the programs has installed its own by the time it gives its id below)
+    install_filter();
+    ctl->features |= NCE_FEATURE_HAS_SECCOMP;
     // Ready once the thread for the programs is there to be signalled
     while (__atomic_load_n(&ctl->hand.thread_id, __ATOMIC_ACQUIRE) == 0) {
         relax();
