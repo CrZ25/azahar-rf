@@ -176,13 +176,31 @@ bool RasterizerCache<T>::ScreensDiffer() const {
 }
 
 template <class T>
-typename RasterizerCache<T>::TargetUse& RasterizerCache<T>::NoteTargetUse(
-    const Common::Rectangle<s32>& viewport, const Common::Rectangle<u32>& viewport_clamped) {
+Common::Rectangle<s32> RasterizerCache<T>::DrawnArea() const {
+    const Common::Rectangle<s32> viewport = regs.rasterizer.GetViewportRect();
+    const auto& scissor = regs.rasterizer.scissor_test;
+    if (scissor.mode != Pica::RasterizerRegs::ScissorMode::Include) {
+        return viewport;
+    }
+    const Common::Rectangle<s32> area = {
+        std::max<s32>(viewport.left, static_cast<s32>(scissor.x1.Value())),
+        std::min<s32>(viewport.top, static_cast<s32>(scissor.y2.Value()) + 1),
+        std::min<s32>(viewport.right, static_cast<s32>(scissor.x2.Value()) + 1),
+        std::max<s32>(viewport.bottom, static_cast<s32>(scissor.y1.Value())),
+    };
+    // (A scissor apart from the viewport lets nothing through: such a draw is taken by its
+    // viewport, as before)
+    return area.right > area.left && area.top > area.bottom ? area : viewport;
+}
+
+template <class T>
+typename RasterizerCache<T>::TargetUse& RasterizerCache<T>::NoteTargetUse() {
     const auto& config = regs.framebuffer.framebuffer;
     const PAddr addr = config.GetColorBufferPhysicalAddress();
     const u32 width = config.GetWidth();
     const u32 height = config.GetHeight();
     const u32 format = static_cast<u32>(config.color_format.Value());
+    const Common::Rectangle<s32> area = DrawnArea();
     int after = -1;
     for (const BufferOut& out : buffer_outs) {
         if (out.addr == addr && out.frame != 0) {
@@ -192,11 +210,11 @@ typename RasterizerCache<T>::TargetUse& RasterizerCache<T>::NoteTargetUse(
     }
     const auto is_it = [&](const TargetUse& use) {
         return use.color_addr == addr && use.width == width && use.height == height &&
-               use.color_format == format && use.viewport.left == viewport.left &&
-               use.viewport.top == viewport.top && use.viewport.right == viewport.right &&
-               use.viewport.bottom == viewport.bottom && use.after == after;
+               use.color_format == format && use.area.left == area.left &&
+               use.area.top == area.top && use.area.right == area.right &&
+               use.area.bottom == area.bottom && use.after == after;
     };
-    // (Draws come in runs into one target through one viewport: the use of the draw before)
+    // (Draws come in runs into one target in one area: the use of the draw before)
     if (last_target_use >= target_uses.size() || !is_it(target_uses[last_target_use])) {
         auto found = std::ranges::find_if(target_uses, is_it);
         if (found == target_uses.end()) {
@@ -213,13 +231,46 @@ typename RasterizerCache<T>::TargetUse& RasterizerCache<T>::NoteTargetUse(
             rows.is_tiled = true;
             rows.pixel_format = PixelFormatFromColorFormat(config.color_format);
             rows.UpdateParams();
+            const Common::Rectangle<u32> area_clamped = {
+                static_cast<u32>(std::clamp<s32>(area.left, 0, static_cast<s32>(width))),
+                static_cast<u32>(std::clamp<s32>(area.top, 0, static_cast<s32>(height))),
+                static_cast<u32>(std::clamp<s32>(area.right, 0, static_cast<s32>(width))),
+                static_cast<u32>(std::clamp<s32>(area.bottom, 0, static_cast<s32>(height))),
+            };
+            const SurfaceInterval use_rows = rows.GetSubRectInterval(area_clamped);
+            // A use that a scissor cuts out of its viewport takes the marks of the least use
+            // around it in the buffer, drawn after the same copy: a draw kept to a part of a
+            // screen's picture (a list clipped as it scrolls, a window that grows as it opens)
+            // is that screen's from its first frame, also where the part changes every frame
+            // and each one is a use of its own that no copy has marked yet
+            std::array<u64, 2> marked{};
+            const Common::Rectangle<s32> viewport = regs.rasterizer.GetViewportRect();
+            if (area.left != viewport.left || area.top != viewport.top ||
+                area.right != viewport.right || area.bottom != viewport.bottom) {
+                const TargetUse* around = nullptr;
+                for (const TargetUse& other : target_uses) {
+                    if (&other == &*found || other.color_addr != addr || other.width != width ||
+                        other.height != height || other.color_format != format ||
+                        other.after != after || !boost::icl::contains(other.rows, use_rows)) {
+                        continue;
+                    }
+                    if (around == nullptr ||
+                        boost::icl::length(other.rows) < boost::icl::length(around->rows)) {
+                        around = &other;
+                    }
+                }
+                if (around != nullptr) {
+                    marked = around->marked;
+                }
+            }
             *found = TargetUse{
                 .color_addr = addr,
                 .width = width,
                 .height = height,
                 .color_format = format,
-                .viewport = viewport,
-                .rows = rows.GetSubRectInterval(viewport_clamped),
+                .area = area,
+                .rows = use_rows,
+                .marked = marked,
                 .after = after,
             };
         }
@@ -356,11 +407,11 @@ void RasterizerCache<T>::ReportTargetUses() {
             return use.marked[screen] == 0 ? std::string{"never"}
                                            : fmt::format("{}", use_frame - use.marked[screen]);
         };
-        text += fmt::format("; {:08X} {}x{} viewport {},{}-{},{}: {} draws, at {}x, copied to the "
+        text += fmt::format("; {:08X} {}x{} area {},{}-{},{}: {} draws, at {}x, copied to the "
                             "top screen {} and to the bottom screen {} frames ago, drawn after a "
                             "copy to {}",
-                            use.color_addr, use.width, use.height, use.viewport.left,
-                            use.viewport.bottom, use.viewport.right, use.viewport.top, use.draws,
+                            use.color_addr, use.width, use.height, use.area.left, use.area.bottom,
+                            use.area.right, use.area.top, use.draws,
                             ScaleOf(use), ago(0), ago(1),
                             use.after == 0 ? "the top screen"
                             : use.after == 1 ? "the bottom screen"
@@ -1277,7 +1328,7 @@ FramebufferHelper<T> RasterizerCache<T>::GetFramebufferSurfaces(bool using_color
     const bool follows_uses = ScreensDiffer();
 #endif
     if (follows_uses && using_color_fb && !shadow_rendering) {
-        target_scale = ScaleOf(NoteTargetUse(viewport_rect, viewport_clamped));
+        target_scale = ScaleOf(NoteTargetUse());
     }
     const LastTarget asked = {
         .valid = true,

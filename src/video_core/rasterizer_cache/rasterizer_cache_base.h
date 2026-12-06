@@ -431,22 +431,24 @@ private:
     /// the same as resolution_scale_factor unless one is asked for.
     Common::ResolutionScale bottom_scale_factor;
     const Pica::FramebufferConfig* screen_buffers{};
-    /// A use of a render target: a colour buffer drawn to through one viewport. Games draw
-    /// both screens into one buffer in turn and copy each out to its display buffer, so a
-    /// scale of its own for the bottom screen cannot go by the buffer: it goes by the use,
-    /// and which screen a use is for is learnt from where its picture ends up. A display
-    /// transfer or texture copy into a screen's display buffer marks every use that was drawn
-    /// to since its picture was last copied out and whose rows lie in what the copy reads.
-    /// Only a use marked for the bottom screen and not for the top is rendered at the bottom
-    /// screen's scale; one that is marked for both, or not marked (a shadow map, what a
-    /// texture is rendered into), keeps the top screen's.
+    /// A use of a render target: a colour buffer drawn to in one area. Games draw both
+    /// screens into one buffer in turn and copy each out to its display buffer, so a scale of
+    /// its own for the bottom screen cannot go by the buffer: it goes by the use, and which
+    /// screen a use is for is learnt from where its picture ends up. A display transfer or
+    /// texture copy into a screen's display buffer marks every use that was drawn to since its
+    /// picture was last copied out and whose rows lie in what the copy reads. Only a use
+    /// marked for the bottom screen and not for the top is rendered at the bottom screen's
+    /// scale; one that is marked for both, or not marked (a shadow map, what a texture is
+    /// rendered into), keeps the top screen's.
     struct TargetUse {
         PAddr color_addr{};
         u32 width{};
         u32 height{};
         u32 color_format{};
-        Common::Rectangle<s32> viewport{};
-        /// The memory of the colour buffer its viewport takes up
+        /// Where its draws can write: their viewport, cut down by a scissor that keeps what is
+        /// inside it (DrawnArea)
+        Common::Rectangle<s32> area{};
+        /// The memory of the colour buffer that area takes up
         SurfaceInterval rows{};
         /// Drawn to since its picture was last copied out
         bool pending{};
@@ -457,9 +459,9 @@ private:
         u32 draws{};
         /// What the buffer's picture had last been copied to when the draws of this use came:
         /// 0 the top screen, 1 the bottom screen, -1 neither yet. A game can draw both screens
-        /// into one buffer through one viewport, one after the other (clear, the top screen's
+        /// into one buffer in one area, one after the other (clear, the top screen's
         /// draws, copy, clear, the bottom screen's draws, copy: Hyrule Warriors Legends), and
-        /// then the viewport tells nothing: what is drawn after the copy to one screen is the
+        /// then the area tells nothing: what is drawn after the copy to one screen is the
         /// other's picture, and it is a use of its own.
         int after{-1};
         /// The count of target lookups (use_draws) at its last draw: of the uses a copy reads,
@@ -492,9 +494,14 @@ private:
     u32 reinterprets_between_scales{};
     /// Whether the two screens have different scales, so that anything here is to be done
     bool ScreensDiffer() const;
+    /// Where a draw with the registers as they are now can write in its colour buffer: the
+    /// viewport, cut down by a scissor that keeps what is inside it. A game can draw into the
+    /// bottom screen's rows of a buffer through a viewport of the top screen's size and keep
+    /// the draw there by the scissor (Super Mario 3D Land's stored item, a model drawn into the
+    /// bottom screen's picture): by its viewport alone that draw is a use of the top screen's.
+    Common::Rectangle<s32> DrawnArea() const;
     /// The use of the target the registers name now, entered if it is new; counted as drawn to
-    TargetUse& NoteTargetUse(const Common::Rectangle<s32>& viewport,
-                             const Common::Rectangle<u32>& viewport_clamped);
+    TargetUse& NoteTargetUse();
     /// The scale a use is rendered at
     Common::ResolutionScale ScaleOf(const TargetUse& use) const;
     /// The display buffers the registers have named for each screen of late. A game shows a
