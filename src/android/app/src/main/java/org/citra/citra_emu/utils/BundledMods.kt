@@ -41,11 +41,20 @@ object BundledMods {
         val credit: String
     )
 
-    /** Unpacks the mods (again only for a new version of the app) and tells the core where */
+    /**
+     * Unpacks the mods (again only after the app is installed or updated) and tells the core where.
+     * The stamp is the version code and the install's time: a build installed over another with the
+     * same version code brings its own mods too.
+     */
     fun install(context: Context) {
         val root = File(context.filesDir, ASSETS)
         val stamp = File(root, ".version")
-        val version = BuildConfig.VERSION_CODE.toString()
+        val installed = try {
+            context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
+        } catch (_: Exception) {
+            0L
+        }
+        val version = "${BuildConfig.VERSION_CODE}/$installed"
         try {
             if (!stamp.exists() || stamp.readText() != version) {
                 root.deleteRecursively()
