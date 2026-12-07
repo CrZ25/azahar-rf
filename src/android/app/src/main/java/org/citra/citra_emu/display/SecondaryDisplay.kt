@@ -217,6 +217,15 @@ class SecondaryDisplayPresentation(
                 view.requestUnbufferedDispatch(event)
             }
 
+            // Cancellation applies to the whole gesture, not just actionIndex.
+            // This matters when a secondary-display window is interrupted mid-touch.
+            if (event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                if (touchscreenPointerId != -1) {
+                    NativeLibrary.onSecondaryTouchEvent(0f, 0f, false)
+                    touchscreenPointerId = -1
+                }
+                return@setOnTouchListener true
+            }
             val pointerIndex = event.actionIndex
             val pointerId = event.getPointerId(pointerIndex)
             when (event.actionMasked) {
@@ -241,7 +250,7 @@ class SecondaryDisplayPresentation(
                     }
                 }
 
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL -> {
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
                     if (pointerId == touchscreenPointerId) {
                         NativeLibrary.onSecondaryTouchEvent(0f, 0f, false)
                         touchscreenPointerId = -1

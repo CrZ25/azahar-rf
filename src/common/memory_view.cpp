@@ -2,6 +2,7 @@
 // Licensed under GPLv2 or any later version
 // Refer to the misc/licenses/gplv2.txt file included.
 
+#include <cstring>
 #include "common/memory_view.h"
 
 #if defined(__linux__) || defined(__ANDROID__)
