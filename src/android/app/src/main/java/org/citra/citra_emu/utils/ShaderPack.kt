@@ -29,6 +29,25 @@ object ShaderPack {
             return File(context.getExternalFilesDir(null) ?: context.filesDir, "shaders/slang")
         }
 
+    const val MM3D_INTERPOLATION = "MM3D/frame-interpolation.slangp"
+
+    /** Bundled separately so shader pack updates cannot remove the experimental preset. */
+    fun installMM3DInterpolation(): Boolean {
+        val target = File(folder.parentFile, "mm3d-interpolation")
+        return try {
+            folder.mkdirs()
+            target.mkdirs()
+            for (name in listOf("frame-interpolation.slangp", "motion.slang", "midpoint.slang")) {
+                CitraApplication.appContext.assets.open("mm3d-interpolation/$name").use { input ->
+                    File(target, name).outputStream().use { output -> input.copyTo(output) }
+                }
+            }
+            true
+        } catch (_: IOException) {
+            false
+        }
+    }
+
     val isDownloaded: Boolean
         get() = folder.isDirectory && !folder.list().isNullOrEmpty()
 

@@ -173,7 +173,8 @@ private:
     void RenderToWindow(PresentWindow& window, const Layout::FramebufferLayout& layout,
                         bool flipped);
 
-    void DrawScreens(Frame* frame, const Layout::FramebufferLayout& layout, bool flipped);
+    void DrawScreens(Frame* frame, const Layout::FramebufferLayout& layout, bool flipped,
+                     bool temporal = true);
     void DrawBottomScreen(const Layout::FramebufferLayout& layout,
                           const Common::Rectangle<u32>& bottom_screen);
 
@@ -258,6 +259,7 @@ private:
     std::array<std::string, 2> custom_shader_sources;
     /// RetroArch shader presets
     std::unique_ptr<ShaderPresetRunner> preset_runner;
+    bool mm3d_interpolation{};
 
     std::array<ScreenInfo, 3> screen_infos{};
     PresentUniformData draw_info{};

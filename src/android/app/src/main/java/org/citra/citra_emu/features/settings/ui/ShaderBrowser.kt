@@ -10,6 +10,7 @@ import android.widget.ListView
 import androidx.appcompat.app.AlertDialog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import org.citra.citra_emu.R
+import org.citra.citra_emu.utils.ShaderPack
 
 /**
  * The post-processing shader picker: the user's own shaders (.glsl files in the shaders folder)
@@ -28,6 +29,7 @@ class ShaderBrowser(
     private val shaders: List<String>,
     private val presets: List<String>?,
     private val offerDownload: Boolean,
+    private val offerMM3DInterpolation: Boolean,
     private val currentShader: String,
     private val currentPreset: String,
     startFolder: String?,
@@ -108,6 +110,17 @@ class ShaderBrowser(
     }
 
     private fun top(): List<Entry> = buildList {
+        if (offerMM3DInterpolation) {
+            add(
+                Entry.Preset(
+                    ShaderPack.MM3D_INTERPOLATION,
+                    mark(
+                        context.getString(R.string.mm3d_interpolation_experimental),
+                        currentPreset == ShaderPack.MM3D_INTERPOLATION
+                    )
+                )
+            )
+        }
         if (presets != null) {
             val inUse = currentPreset.isNotEmpty() && currentPreset in presets
             add(Entry.Folder("", mark("$packName/", inUse)))

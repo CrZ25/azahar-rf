@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <string_view>
 #include "common/assert.h"
 #include "common/diagnostics.h"
 #include "common/hash.h"
@@ -55,6 +56,8 @@ struct ScreenRectVertex {
     Common::Vec2f position;
     Common::Vec2f tex_coord;
 };
+
+constexpr std::string_view MM3D_INTERPOLATION_PRESET = "MM3D/frame-interpolation.slangp";
 
 constexpr u32 VERTEX_BUFFER_SIZE = sizeof(ScreenRectVertex) * 8192;
 
@@ -617,7 +620,8 @@ void RendererVulkan::RenderToWindow(PresentWindow& window, const Layout::Framebu
         Settings::values.screen_upscaling.GetValue() == Settings::ScreenUpscaling::Filter &&
         !Settings::values.use_integer_scaling.GetValue() &&
         layout.render_3d_mode == Settings::StereoRenderOption::Off &&
-        PipelineFor(layout.render_3d_mode) == 0 && !preset_runner->Active() &&
+        PipelineFor(layout.render_3d_mode) == 0 &&
+        (!preset_runner->Active() || (mm3d_interpolation && !layout.top_screen_enabled)) &&
         (Common::TraceMarkers::Experiments4() & Common::TraceMarkers::LegacyFullSizeOutput) == 0;
     float native_scale = native ? NativeScale(layout) : 0.f;
     if (native_scale > 0.f && !Settings::values.filter_mode.GetValue() &&
@@ -632,7 +636,8 @@ void RendererVulkan::RenderToWindow(PresentWindow& window, const Layout::Framebu
     }
     window.SetNativeScale(native_scale);
 #endif
-    if (!Settings::values.use_skip_duplicate_frames.GetValue() ||
+    if ((mm3d_interpolation && preset_runner->Active() && layout.top_screen_enabled) ||
+        !Settings::values.use_skip_duplicate_frames.GetValue() ||
         Core::PerfStats::game_frames_updated) {
         const bool direct = window.DrawsIntoSwapchain();
         Frame* frame = window.GetRenderFrame();
@@ -1617,7 +1622,7 @@ void RendererVulkan::DrawBottomScreen(const Layout::FramebufferLayout& layout,
 }
 
 void RendererVulkan::DrawScreens(Frame* frame, const Layout::FramebufferLayout& layout,
-                                 bool flipped) {
+                                 bool flipped, bool temporal) {
     drawn_frame = frame;
     if (settings.bg_color_update_requested.exchange(false)) {
         clear_color.float32[0] = Settings::values.bg_red.GetValue();
@@ -1634,7 +1639,11 @@ void RendererVulkan::DrawScreens(Frame* frame, const Layout::FramebufferLayout& 
         layout.render_3d_mode == Settings::StereoRenderOption::ReverseInterlaced;
 
     std::optional<std::array<ScreenInfo, 3>> before_presets;
-    if (preset_runner->Active() && layout.render_3d_mode == Settings::StereoRenderOption::Off) {
+    const bool apply_preset = !mm3d_interpolation ||
+        (temporal && layout.top_screen_enabled &&
+         (!isSecondaryWindow || !render_window.GetFramebufferLayout().top_screen_enabled));
+    if (apply_preset && preset_runner->Active() &&
+        layout.render_3d_mode == Settings::StereoRenderOption::Off) {
         before_presets = screen_infos;
         current_pipeline = 0;
         RunShaderPresets(*frame, layout);
@@ -1700,8 +1709,15 @@ void RendererVulkan::DrawScreens(Frame* frame, const Layout::FramebufferLayout& 
 
 void RendererVulkan::LoadShaderPreset() {
     const std::string& preset = Settings::values.shader_preset.GetValue();
-    preset_runner->Load(preset.empty() ? std::string{}
-                                       : VideoCore::GetShaderPresetFolder() + preset);
+    mm3d_interpolation = preset == MM3D_INTERPOLATION_PRESET;
+    if (preset.empty()) {
+        preset_runner->Load({});
+    } else if (mm3d_interpolation) {
+        preset_runner->Load(VideoCore::GetShaderPresetFolder() +
+                            "../mm3d-interpolation/frame-interpolation.slangp");
+    } else {
+        preset_runner->Load(VideoCore::GetShaderPresetFolder() + preset);
+    }
 }
 
 void RendererVulkan::RunShaderPresets(const Frame& frame, const Layout::FramebufferLayout& layout) {
@@ -1794,7 +1810,7 @@ void RendererVulkan::RunShaderPresets(const Frame& frame, const Layout::Framebuf
         run(0, static_cast<u32>(Settings::values.mono_render_option.GetValue()),
             layout.top_screen);
     }
-    if (layout.bottom_screen_enabled) {
+    if (layout.bottom_screen_enabled && !mm3d_interpolation) {
         run(1, 2, layout.bottom_screen);
     }
 }
@@ -1956,7 +1972,14 @@ void RendererVulkan::Compose() {
     // The image of the last VBlank again would be composed and queued a second time for
     // nothing, and in the queue it gets in the way of the images that differ: it delays the
     // next one or takes the place of the one before.
-    const bool present_image = ShouldPresentImage();
+    const bool native_present = ShouldPresentImage();
+    const auto& top_layout =
+        secondaryWindowEnabled && secondary_window && !layout.top_screen_enabled
+            ? secondary_window->GetFramebufferLayout()
+            : layout;
+    const bool present_image = native_present ||
+        (mm3d_interpolation && preset_runner->Active() && top_layout.top_screen_enabled &&
+         top_layout.render_3d_mode == Settings::StereoRenderOption::Off);
     if (present_image) {
         PrepareRendertarget();
         RenderScreenshot();
@@ -2343,7 +2366,7 @@ void RendererVulkan::RenderScreenshotWithStagingCopy() {
     Frame frame{};
     main_present_window.RecreateFrame(&frame, width, height);
 
-    DrawScreens(&frame, layout, false);
+    DrawScreens(&frame, layout, false, false);
 
     scheduler.Record(
         [width, height, source_image = frame.image, staging_buffer](vk::CommandBuffer cmdbuf) {
@@ -2525,7 +2548,7 @@ bool RendererVulkan::TryRenderScreenshotWithHostMemory() {
     Frame frame{};
     main_present_window.RecreateFrame(&frame, width, height);
 
-    DrawScreens(&frame, layout, false);
+    DrawScreens(&frame, layout, false, false);
 
     scheduler.Record([buffer_image_copy, source_image = frame.image,
                       imported_buffer = imported_buffer.get()](vk::CommandBuffer cmdbuf) {

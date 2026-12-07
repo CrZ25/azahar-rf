@@ -101,6 +101,7 @@ void ShaderPresetRunner::Load(const std::string& path) {
         return;
     }
     loaded_path = path;
+    frame_count = 0;
     // What is on its way to the GPU may still run the chains before
     scheduler.Finish();
     Free();

@@ -945,8 +945,12 @@ class SettingsFragmentPresenter(
         val activity = settingsActivity
         val preset = editingSettings.get(StringSetting.SHADER_PRESET)
         if (preset.isNotEmpty() && NativeLibrary.isShaderPresetSupported()) {
-            val name = activity.getString(R.string.shader_folder_retroarch) + "/" +
-                preset.removeSuffix(".slangp")
+            val name = if (preset == ShaderPack.MM3D_INTERPOLATION) {
+                activity.getString(R.string.mm3d_interpolation_experimental)
+            } else {
+                activity.getString(R.string.shader_folder_retroarch) + "/" +
+                    preset.removeSuffix(".slangp")
+            }
             return when {
                 editingSettings.get(IntSetting.GRAPHICS_API) != GraphicsAPI.VULKAN.int ->
                     activity.getString(R.string.shader_preset_vulkan_only, name)
@@ -986,6 +990,7 @@ class SettingsFragmentPresenter(
                 shaders,
                 presets,
                 offerDownload = usable && presets == null,
+                offerMM3DInterpolation = usable,
                 // (Where a preset is drawn, the shader set beside it is not)
                 currentShader = if (usable && preset.isNotEmpty()) "" else shader,
                 currentPreset = preset,
