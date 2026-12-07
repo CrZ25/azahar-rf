@@ -15,6 +15,22 @@ object SettingKeys {
     external fun use_native_execution(): String
     external fun mm3d_disable_tatl_reminders(): String
     external fun mm3d_disable_bomber_approach(): String
+    external fun mm3d_damage_multiplier(): String
+    external fun mm3d_red_potion_hearts(): String
+    external fun mm3d_blue_potion_hearts(): String
+    external fun mm3d_bottled_fairy_hearts(): String
+    external fun mm3d_actor_draw_distance(): String
+    external fun mm3d_prop_draw_distance(): String
+    external fun mm3d_weaker_enhanced_defense(): String
+    external fun mm3d_disable_heart_drops(): String
+    external fun mm3d_disable_rupee_drops(): String
+    external fun mm3d_disable_fairy_drops(): String
+    external fun mm3d_disable_magic_drops(): String
+    external fun mm3d_disable_ammo_pickups(): String
+    external fun mm3d_lose_rupees_on_death(): String
+    external fun mm3d_world_ends_on_death(): String
+    external fun mm3d_advance_six_hours_on_death(): String
+    external fun mm3d_fast_time(): String
     external fun cpu_clock_percentage(): String
     external fun is_new_3ds(): String
     external fun lle_applets(): String

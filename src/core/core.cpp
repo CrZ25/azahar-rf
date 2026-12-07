@@ -23,6 +23,13 @@
 #include "common/trace_markers.h"
 #include "mm3d/tatl_reminders.h"
 #include "mm3d/bomber_approach.h"
+#include "mm3d/bottle_healing.h"
+#include "mm3d/difficulty.h"
+#include "mm3d/death_penalties.h"
+#include "mm3d/fast_time.h"
+#include "mm3d/prop_draw_distance.h"
+#include "mm3d/actor_draw_distance.h"
+#include "mm3d/vegetation_draw_distance.h"
 #include "core/arm/arm_interface.h"
 #include "core/arm/exclusive_monitor.h"
 #include "core/hle/service/am/am.h"
@@ -869,7 +876,41 @@ System::ResultStatus System::Init(Frontend::EmuWindow& emu_window,
         mm3d_program_id == 0x0004000000125500ULL && Settings::values.use_cpu_jit.GetValue();
     MM3D::TatlReminders::disabled = mm3d_title && Settings::values.mm3d_disable_tatl_reminders.GetValue();
     MM3D::BomberApproach::disabled = mm3d_title && Settings::values.mm3d_disable_bomber_approach.GetValue();
-    mm3d_native_hooks = MM3D::TatlReminders::disabled.load() || MM3D::BomberApproach::disabled.load();
+    MM3D::Difficulty::damage_multiplier = mm3d_title ? Settings::values.mm3d_damage_multiplier.GetValue() : 1;
+    MM3D::BottleHealing::red_hearts = mm3d_title ? Settings::values.mm3d_red_potion_hearts.GetValue() : 20;
+    MM3D::BottleHealing::blue_hearts = mm3d_title ? Settings::values.mm3d_blue_potion_hearts.GetValue() : 20;
+    MM3D::BottleHealing::fairy_hearts = mm3d_title ? Settings::values.mm3d_bottled_fairy_hearts.GetValue() : 10;
+    MM3D::ActorDrawDistance::multiplier = mm3d_title ? Settings::values.mm3d_actor_draw_distance.GetValue() : 1;
+    MM3D::PropDrawDistance::multiplier = mm3d_title ? Settings::values.mm3d_prop_draw_distance.GetValue() : 1;
+    MM3D::Difficulty::weaker_enhanced_defense = mm3d_title && Settings::values.mm3d_weaker_enhanced_defense.GetValue();
+    MM3D::Difficulty::disable_heart_drops = mm3d_title && Settings::values.mm3d_disable_heart_drops.GetValue();
+    MM3D::Difficulty::disable_rupee_drops = mm3d_title && Settings::values.mm3d_disable_rupee_drops.GetValue();
+    MM3D::Difficulty::disable_fairy_drops = mm3d_title && Settings::values.mm3d_disable_fairy_drops.GetValue();
+    MM3D::Difficulty::disable_magic_drops = mm3d_title && Settings::values.mm3d_disable_magic_drops.GetValue();
+    MM3D::Difficulty::disable_ammo_pickups = mm3d_title && Settings::values.mm3d_disable_ammo_pickups.GetValue();
+    MM3D::DeathPenalties::lose_rupees = mm3d_title && Settings::values.mm3d_lose_rupees_on_death.GetValue();
+    MM3D::DeathPenalties::world_ends = mm3d_title && Settings::values.mm3d_world_ends_on_death.GetValue();
+    MM3D::DeathPenalties::advance_six_hours = mm3d_title && Settings::values.mm3d_advance_six_hours_on_death.GetValue();
+    MM3D::FastTime::enabled = mm3d_title && Settings::values.mm3d_fast_time.GetValue();
+    mm3d_native_hooks =
+        MM3D::TatlReminders::disabled.load() ||
+        MM3D::BomberApproach::disabled.load() ||
+        MM3D::Difficulty::damage_multiplier.load() != 1 ||
+        MM3D::BottleHealing::red_hearts.load() != 20 ||
+        MM3D::BottleHealing::blue_hearts.load() != 20 ||
+        MM3D::BottleHealing::fairy_hearts.load() != 10 ||
+        MM3D::ActorDrawDistance::multiplier.load() != 1 ||
+        MM3D::PropDrawDistance::multiplier.load() != 1 ||
+        MM3D::Difficulty::weaker_enhanced_defense.load() ||
+        MM3D::Difficulty::disable_heart_drops.load() ||
+        MM3D::Difficulty::disable_rupee_drops.load() ||
+        MM3D::Difficulty::disable_fairy_drops.load() ||
+        MM3D::Difficulty::disable_magic_drops.load() ||
+        MM3D::Difficulty::disable_ammo_pickups.load() ||
+        MM3D::DeathPenalties::lose_rupees.load() ||
+        MM3D::DeathPenalties::world_ends.load() ||
+        MM3D::DeathPenalties::advance_six_hours.load() ||
+        MM3D::FastTime::enabled.load();
 
     memory = std::make_unique<Memory::MemorySystem>(*this);
 

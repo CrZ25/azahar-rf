@@ -56,7 +56,7 @@ endif()
 
 # Portable MM3D hook and interpolation foundation tests; independent of a game dump.
 if(NOT ANDROID AND CMAKE_SYSTEM_NAME STREQUAL CMAKE_HOST_SYSTEM_NAME)
-    foreach(feature IN ITEMS tatl_reminders bomber_approach camera_timing)
+    foreach(feature IN ITEMS tatl_reminders bomber_approach camera_timing difficulty fast_time)
         add_executable(mm3d_${feature}_check
             "${PROJECT_SOURCE_DIR}/tools/mm3d/${feature}_check.cpp")
         target_include_directories(mm3d_${feature}_check PRIVATE "${PROJECT_SOURCE_DIR}/src")

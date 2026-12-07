@@ -43,6 +43,13 @@
 #include "core/memory.h"
 #include "mm3d/tatl_reminders.h"
 #include "mm3d/bomber_approach.h"
+#include "mm3d/bottle_healing.h"
+#include "mm3d/difficulty.h"
+#include "mm3d/death_penalties.h"
+#include "mm3d/fast_time.h"
+#include "mm3d/prop_draw_distance.h"
+#include "mm3d/actor_draw_distance.h"
+#include "mm3d/vegetation_draw_distance.h"
 
 #ifndef SIGILL
 constexpr u32 SIGILL = 4;
@@ -68,6 +75,8 @@ public:
         return process && process->codeset && process->codeset->program_id == 0x0004000000125500ULL;
     }
 
+    MM3D::DeathPenalties::RespawnSound death_respawn_sound;
+
     struct MM3DGuestMemory {
         Memory::MemorySystem& memory;
         std::optional<u32> Read(u32 address) { return memory.Read32OrNullopt(address); }
@@ -89,6 +98,54 @@ public:
             MM3D::BomberApproach::Instruction(vaddr, *instruction) != *instruction &&
             MM3D::BomberApproach::CodeMatches(guest)) {
             return MM3D::BomberApproach::Instruction(vaddr, *instruction);
+        }
+        if((MM3D::BottleHealing::red_hearts.load()!=20 || MM3D::BottleHealing::blue_hearts.load()!=20 || MM3D::BottleHealing::fairy_hearts.load()!=10)&&instruction&&MM3D::BottleHealing::Instruction(vaddr,*instruction)!=*instruction) {
+            struct CodeMemory {Memory::MemorySystem& memory;std::optional<u32> Read(u32 at){return memory.Read32OrNullopt(at);}} code{memory};
+            const auto process=parent.system.Kernel().GetCurrentProcess();
+            if(process&&process->codeset&&process->codeset->program_id==0x0004000000125500ULL&&MM3D::BottleHealing::CodeMatches(code))
+                return MM3D::BottleHealing::Instruction(vaddr,*instruction);
+        }
+        if((MM3D::DeathPenalties::lose_rupees.load() || MM3D::DeathPenalties::world_ends.load() || MM3D::DeathPenalties::advance_six_hours.load())&&instruction&&MM3D::DeathPenalties::Instruction(vaddr,*instruction)!=*instruction) {
+            struct CodeMemory {Memory::MemorySystem& memory;std::optional<u32> Read(u32 at){return memory.Read32OrNullopt(at);}} code{memory};
+            const auto process=parent.system.Kernel().GetCurrentProcess();
+            if(process&&process->codeset&&process->codeset->program_id==0x0004000000125500ULL&&MM3D::DeathPenalties::CodeMatches(code))
+                return MM3D::DeathPenalties::Instruction(vaddr,*instruction);
+        }
+        if((MM3D::Difficulty::disable_heart_drops.load() || MM3D::Difficulty::disable_rupee_drops.load() || MM3D::Difficulty::disable_fairy_drops.load() || MM3D::Difficulty::disable_magic_drops.load() || MM3D::Difficulty::disable_ammo_pickups.load())&&instruction&&MM3D::Difficulty::SpawnInstruction(vaddr,*instruction)!=*instruction) {
+            struct CodeMemory {Memory::MemorySystem& memory;std::optional<u32> Read(u32 at){return memory.Read32OrNullopt(at);}} code{memory};
+            const auto process=parent.system.Kernel().GetCurrentProcess();
+            if(process&&process->codeset&&process->codeset->program_id==0x0004000000125500ULL&&MM3D::Difficulty::SpawnCodeMatches(code,vaddr))
+                return MM3D::Difficulty::SpawnInstruction(vaddr,*instruction);
+        }
+        if(MM3D::PropDrawDistance::multiplier.load()!=1.f&&instruction&&MM3D::PropDrawDistance::Instruction(vaddr,*instruction)!=*instruction) {
+            struct CodeMemory {Memory::MemorySystem& memory;std::optional<u32> Read(u32 at){return memory.Read32OrNullopt(at);}} code{memory};
+            const auto process=parent.system.Kernel().GetCurrentProcess();
+            if(process&&process->codeset&&process->codeset->program_id==0x0004000000125500ULL&&MM3D::PropDrawDistance::CodeMatches(code,vaddr))
+                return MM3D::PropDrawDistance::Instruction(vaddr,*instruction);
+        }
+        if(MM3D::PropDrawDistance::multiplier.load()!=1.f&&instruction&&MM3D::VegetationDrawDistance::Instruction(vaddr,*instruction)!=*instruction) {
+            struct CodeMemory {Memory::MemorySystem& memory;std::optional<u32> Read(u32 at){return memory.Read32OrNullopt(at);}} code{memory};
+            const auto process=parent.system.Kernel().GetCurrentProcess();
+            if(process&&process->codeset&&process->codeset->program_id==0x0004000000125500ULL&&MM3D::VegetationDrawDistance::CodeMatches(code,vaddr))
+                return MM3D::VegetationDrawDistance::Instruction(vaddr,*instruction);
+        }
+        if((MM3D::ActorDrawDistance::multiplier.load()!=1.f || MM3D::PropDrawDistance::multiplier.load()!=1.f)&&instruction&&MM3D::ActorDrawDistance::Instruction(vaddr,*instruction)!=*instruction) {
+            struct CodeMemory {Memory::MemorySystem& memory;std::optional<u32> Read(u32 at){return memory.Read32OrNullopt(at);}} code{memory};
+            const auto process=parent.system.Kernel().GetCurrentProcess();
+            if(process&&process->codeset&&process->codeset->program_id==0x0004000000125500ULL&&MM3D::ActorDrawDistance::CodeMatches(code,vaddr))
+                return MM3D::ActorDrawDistance::Instruction(vaddr,*instruction);
+        }
+        if((MM3D::Difficulty::damage_multiplier.load()!=1 || MM3D::Difficulty::weaker_enhanced_defense.load())&&instruction&&MM3D::Difficulty::Instruction(vaddr,*instruction)!=*instruction) {
+            struct CodeMemory {Memory::MemorySystem& memory;std::optional<u32> Read(u32 at){return memory.Read32OrNullopt(at);}} code{memory};
+            const auto process=parent.system.Kernel().GetCurrentProcess();
+            if(process&&process->codeset&&process->codeset->program_id==0x0004000000125500ULL&&MM3D::Difficulty::CodeMatches(code,vaddr))
+                return MM3D::Difficulty::Instruction(vaddr,*instruction);
+        }
+        if(MM3D::FastTime::enabled.load()&&instruction&&MM3D::FastTime::Instruction(vaddr,*instruction)!=*instruction) {
+            struct CodeMemory {Memory::MemorySystem& memory;std::optional<u32> Read(u32 at){return memory.Read32OrNullopt(at);}} code{memory};
+            const auto process=parent.system.Kernel().GetCurrentProcess();
+            if(process&&process->codeset&&process->codeset->program_id==0x0004000000125500ULL&&MM3D::FastTime::CodeMatches(code))
+                return MM3D::FastTime::Instruction(vaddr,*instruction);
         }
         return instruction;
     }
@@ -195,6 +252,78 @@ public:
     }
 
     void CallSVC(std::uint32_t swi) override {
+        if (IsMM3DHookProcess()) {
+            if(swi>=MM3D::BottleHealing::FirstSVC&&swi<MM3D::BottleHealing::FirstSVC+3) {
+                struct GuestMemory {Memory::MemorySystem& memory;std::optional<u32> Read(u32 at){return memory.Read32OrNullopt(at);}} guest{memory};
+                MM3D::BottleHealing::Apply(guest,parent.jit->Regs(),swi-MM3D::BottleHealing::FirstSVC,
+                    MM3D::BottleHealing::red_hearts.load(),MM3D::BottleHealing::blue_hearts.load(),
+                    MM3D::BottleHealing::fairy_hearts.load());
+                return;
+            }
+            if(swi==MM3D::DeathPenalties::FirstSVC||swi==MM3D::DeathPenalties::FirstSVC+1||
+               swi==MM3D::DeathPenalties::SceneSoundSVC) {
+                struct GuestMemory {Memory::MemorySystem& memory;
+                    std::optional<u32> Read(u32 at){return memory.Read32OrNullopt(at);}
+                    void Write(u32 at,u32 value){memory.Write32(at,value);}} guest{memory};
+                if(swi==MM3D::DeathPenalties::FirstSVC)
+                    MM3D::DeathPenalties::Death(guest,parent.jit->Regs(),MM3D::DeathPenalties::lose_rupees.load());
+                else if(swi==MM3D::DeathPenalties::FirstSVC+1)
+                    MM3D::DeathPenalties::Continue(guest,parent.jit->Regs(),MM3D::DeathPenalties::world_ends.load(),
+                        MM3D::DeathPenalties::advance_six_hours.load(),&death_respawn_sound);
+                else
+                    death_respawn_sound.SceneInit(guest,parent.jit->Regs());
+                return;
+            }
+            if(swi>=MM3D::FastTime::FirstSVC&&swi<MM3D::FastTime::FirstSVC+MM3D::FastTime::Hooks.size()) {
+                struct Guest {Memory::MemorySystem& memory;
+                    std::optional<u32> Read(u32 at){return memory.Read32OrNullopt(at);}
+                    void Write(u32 at,u32 value){memory.Write32(at,value);}} guest{memory};
+                MM3D::FastTime::Update(guest,parent.jit->Regs(),swi,MM3D::FastTime::enabled.load());
+                return;
+            }
+            if(swi==MM3D::Difficulty::SpawnSVC) {
+                struct GuestMemory {Memory::MemorySystem& memory;
+                    std::optional<u32> Read(u32 at){return memory.Read32OrNullopt(at);}
+                    void Write(u32 at,u32 value){memory.Write32(at,value);}} guest{memory};
+                MM3D::Difficulty::Spawn(guest,parent.jit->Regs(),MM3D::Difficulty::disable_heart_drops.load(),
+                                        MM3D::Difficulty::disable_rupee_drops.load(),
+                                        MM3D::Difficulty::disable_fairy_drops.load(),
+                                        MM3D::Difficulty::disable_magic_drops.load(),
+                                        MM3D::Difficulty::disable_ammo_pickups.load());
+                return;
+            }
+            if(swi>=MM3D::VegetationDrawDistance::FirstSVC&&swi<MM3D::VegetationDrawDistance::FirstSVC+MM3D::VegetationDrawDistance::Hooks.size()) {
+                struct GuestMemory {Memory::MemorySystem& memory;std::optional<u32> Read(u32 at){return memory.Read32OrNullopt(at);}} guest{memory};
+                MM3D::VegetationDrawDistance::Load(guest,swi-MM3D::VegetationDrawDistance::FirstSVC,
+                    parent.jit->Regs(),parent.jit->ExtRegs(),MM3D::PropDrawDistance::multiplier.load());
+                return;
+            }
+            if(swi>=MM3D::PropDrawDistance::FirstSVC&&swi<MM3D::PropDrawDistance::FirstSVC+MM3D::PropDrawDistance::Hooks.size()) {
+                MM3D::PropDrawDistance::Load(swi-MM3D::PropDrawDistance::FirstSVC,parent.jit->Regs(),
+                    parent.jit->ExtRegs(),MM3D::PropDrawDistance::multiplier.load());
+                return;
+            }
+            if(swi==MM3D::ActorDrawDistance::SVC) {
+                struct GuestMemory {Memory::MemorySystem& memory;std::optional<u32> Read(u32 at){return memory.Read32OrNullopt(at);}} guest{memory};
+                auto& ext=parent.jit->ExtRegs();
+                ext[0]=MM3D::ActorDrawDistance::Apply(guest,parent.jit->Regs()[4],ext[16],
+                                                   MM3D::ActorDrawDistance::multiplier.load());
+                ext[0]=MM3D::PropDrawDistance::Apply(guest,parent.jit->Regs()[4],ext[0],
+                                                  MM3D::PropDrawDistance::multiplier.load());
+                return;
+            }
+            if(swi==MM3D::Difficulty::DefenseSVC) {
+                auto& regs=parent.jit->Regs();
+                regs[4]=MM3D::Difficulty::DefenseDelta(regs[4],regs[1],parent.jit->Cpsr(),
+                    MM3D::Difficulty::weaker_enhanced_defense.load());
+                return; // MOV without S: preserve CPSR and all other registers.
+            }
+            if(swi==MM3D::Difficulty::SVC) {
+                auto& regs=parent.jit->Regs();
+                regs[2]=MM3D::Difficulty::ApplyDamage(regs[2],regs[4],MM3D::Difficulty::damage_multiplier.load());
+                return; // displaced ADD does not alter CPSR or the other registers
+            }
+        }
         if ((swi == MM3D::TatlReminders::SVC ||
              swi == MM3D::BomberApproach::FirstSVC ||
              swi == MM3D::BomberApproach::FirstSVC + 1) && IsMM3DHookProcess()) {

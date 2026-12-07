@@ -198,6 +198,22 @@ void Config::ReadValues() {
     ReadSetting("Core", Settings::values.use_native_execution);
     ReadSetting("Core", Settings::values.mm3d_disable_tatl_reminders);
     ReadSetting("Core", Settings::values.mm3d_disable_bomber_approach);
+    ReadSetting("Core", Settings::values.mm3d_damage_multiplier);
+    ReadSetting("Core", Settings::values.mm3d_red_potion_hearts);
+    ReadSetting("Core", Settings::values.mm3d_blue_potion_hearts);
+    ReadSetting("Core", Settings::values.mm3d_bottled_fairy_hearts);
+    ReadSetting("Core", Settings::values.mm3d_actor_draw_distance);
+    ReadSetting("Core", Settings::values.mm3d_prop_draw_distance);
+    ReadSetting("Core", Settings::values.mm3d_weaker_enhanced_defense);
+    ReadSetting("Core", Settings::values.mm3d_disable_heart_drops);
+    ReadSetting("Core", Settings::values.mm3d_disable_rupee_drops);
+    ReadSetting("Core", Settings::values.mm3d_disable_fairy_drops);
+    ReadSetting("Core", Settings::values.mm3d_disable_magic_drops);
+    ReadSetting("Core", Settings::values.mm3d_disable_ammo_pickups);
+    ReadSetting("Core", Settings::values.mm3d_lose_rupees_on_death);
+    ReadSetting("Core", Settings::values.mm3d_world_ends_on_death);
+    ReadSetting("Core", Settings::values.mm3d_advance_six_hours_on_death);
+    ReadSetting("Core", Settings::values.mm3d_fast_time);
     ReadSetting("Core", Settings::values.cpu_clock_percentage);
 
     // Renderer

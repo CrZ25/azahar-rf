@@ -140,6 +140,22 @@ static const char* android_config_default_file_content = (BOOST_HANA_STRING(R"(
 # Optional USA 1.1 Project Restoration QoL; restart required.
 )") DECLARE_KEY(mm3d_disable_tatl_reminders) BOOST_HANA_STRING(R"(
 )") DECLARE_KEY(mm3d_disable_bomber_approach) BOOST_HANA_STRING(R"(
+)") DECLARE_KEY(mm3d_damage_multiplier) BOOST_HANA_STRING(R"(
+)") DECLARE_KEY(mm3d_red_potion_hearts) BOOST_HANA_STRING(R"(
+)") DECLARE_KEY(mm3d_blue_potion_hearts) BOOST_HANA_STRING(R"(
+)") DECLARE_KEY(mm3d_bottled_fairy_hearts) BOOST_HANA_STRING(R"(
+)") DECLARE_KEY(mm3d_actor_draw_distance) BOOST_HANA_STRING(R"(
+)") DECLARE_KEY(mm3d_prop_draw_distance) BOOST_HANA_STRING(R"(
+)") DECLARE_KEY(mm3d_weaker_enhanced_defense) BOOST_HANA_STRING(R"(
+)") DECLARE_KEY(mm3d_disable_heart_drops) BOOST_HANA_STRING(R"(
+)") DECLARE_KEY(mm3d_disable_rupee_drops) BOOST_HANA_STRING(R"(
+)") DECLARE_KEY(mm3d_disable_fairy_drops) BOOST_HANA_STRING(R"(
+)") DECLARE_KEY(mm3d_disable_magic_drops) BOOST_HANA_STRING(R"(
+)") DECLARE_KEY(mm3d_disable_ammo_pickups) BOOST_HANA_STRING(R"(
+)") DECLARE_KEY(mm3d_lose_rupees_on_death) BOOST_HANA_STRING(R"(
+)") DECLARE_KEY(mm3d_world_ends_on_death) BOOST_HANA_STRING(R"(
+)") DECLARE_KEY(mm3d_advance_six_hours_on_death) BOOST_HANA_STRING(R"(
+)") DECLARE_KEY(mm3d_fast_time) BOOST_HANA_STRING(R"(
 
 # Change the Clock Frequency of the emulated 3DS CPU.
 # Underclocking can increase the performance of the game at the risk of freezing.
