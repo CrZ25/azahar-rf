@@ -196,6 +196,8 @@ void Config::ReadValues() {
     ReadSetting("Core", Settings::values.use_cpu_jit);
     ReadSetting("Core", Settings::values.use_fastinterp);
     ReadSetting("Core", Settings::values.use_native_execution);
+    ReadSetting("Core", Settings::values.mm3d_disable_tatl_reminders);
+    ReadSetting("Core", Settings::values.mm3d_disable_bomber_approach);
     ReadSetting("Core", Settings::values.cpu_clock_percentage);
 
     // Renderer

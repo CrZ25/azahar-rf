@@ -137,6 +137,9 @@ static const char* android_config_default_file_content = (BOOST_HANA_STRING(R"(
 # run 32-bit ARM code; the JIT takes only what cannot run that way
 # 0 (default): JIT only, 1: native where possible
 )") DECLARE_KEY(use_native_execution) BOOST_HANA_STRING(R"(
+# Optional USA 1.1 Project Restoration QoL; restart required.
+)") DECLARE_KEY(mm3d_disable_tatl_reminders) BOOST_HANA_STRING(R"(
+)") DECLARE_KEY(mm3d_disable_bomber_approach) BOOST_HANA_STRING(R"(
 
 # Change the Clock Frequency of the emulated 3DS CPU.
 # Underclocking can increase the performance of the game at the risk of freezing.

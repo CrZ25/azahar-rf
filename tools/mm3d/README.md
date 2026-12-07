@@ -1,0 +1,15 @@
+# MM3D Enhanced: development branch
+
+Base: Azahar RF experimental 9399f27933478219bd3dfc22b3bcb377b46c50fa.
+Source for gameplay hooks and tests: tgacquin/mm3d-dekui at 021e95070d62eb4a1d0f745dcdc0a3c5a636a30d (GPL-2.0-or-later headers retained; AI-assisted integration into this personal fork).
+
+This first integration keeps the RF native frontend, touchscreen, original screen composition, resolution options, and texture handling untouched. Two optional Project Restoration USA 1.1 features are available in Android's advanced settings; both default off and require a game restart. No game content or modified layouts are distributed. Install standard Project Restoration separately with your legally obtained compatible game. The title identifier and complete instruction signatures guard each replacement; a missing signature leaves the native instruction unchanged.
+
+When either feature is active for the specified title, the session disables RF's NCE and persistent/ahead JIT translation to keep instruction substitution visible. Other titles retain normal RF behavior. The dev package is isolated from Azahar RF, and automatic update checking is disabled by default.
+
+Host tests:
+```sh
+bash tools/mm3d/check-qol.sh
+```
+
+Build status: unit tests are not full Android compilation or game runtime tests. No claim of 60 FPS interpolation yet. Porting Dekui's renderer-side camera/vertex/effect replay into RF requires a separate integration and game verification; native screen composition must remain intact. Classic saving, classic time, audio, bloom, and other QoL options are also pending. Do not label the branch as a finished mod or stable APK.

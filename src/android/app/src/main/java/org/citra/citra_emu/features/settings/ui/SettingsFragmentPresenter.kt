@@ -2290,6 +2290,26 @@ class SettingsFragmentPresenter(
             add(
                 SwitchSetting(
                     editingSettings,
+                    BooleanSetting.MM3D_DISABLE_TATL_REMINDERS,
+                    R.string.mm3d_disable_tatl_reminders,
+                    R.string.mm3d_disable_tatl_reminders_description,
+                    BooleanSetting.MM3D_DISABLE_TATL_REMINDERS.key,
+                    BooleanSetting.MM3D_DISABLE_TATL_REMINDERS.defaultValue
+                )
+            )
+            add(
+                SwitchSetting(
+                    editingSettings,
+                    BooleanSetting.MM3D_DISABLE_BOMBER_APPROACH,
+                    R.string.mm3d_disable_bomber_approach,
+                    R.string.mm3d_disable_bomber_approach_description,
+                    BooleanSetting.MM3D_DISABLE_BOMBER_APPROACH.key,
+                    BooleanSetting.MM3D_DISABLE_BOMBER_APPROACH.defaultValue
+                )
+            )
+            add(
+                SwitchSetting(
+                    editingSettings,
                     BooleanSetting.USE_FASTINTERP,
                     R.string.use_fastinterp,
                     R.string.use_fastinterp_description,

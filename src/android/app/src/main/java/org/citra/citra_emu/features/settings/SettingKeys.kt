@@ -13,6 +13,8 @@ object SettingKeys {
     external fun use_cpu_jit(): String
     external fun use_fastinterp(): String
     external fun use_native_execution(): String
+    external fun mm3d_disable_tatl_reminders(): String
+    external fun mm3d_disable_bomber_approach(): String
     external fun cpu_clock_percentage(): String
     external fun is_new_3ds(): String
     external fun lle_applets(): String

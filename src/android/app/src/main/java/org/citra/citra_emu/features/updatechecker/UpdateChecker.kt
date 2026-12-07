@@ -51,7 +51,7 @@ import org.json.JSONObject
  */
 object UpdateChecker {
     private const val TAG = "[UpdateChecker]"
-    private const val REPOSITORY = "rfandango/azahar-rf"
+    private const val REPOSITORY = "CrZ25/azahar-rf"
     private const val TIMEOUT_MS = 15_000
     private const val OWN_FILE_KEY = "update_checker_own_file"
 

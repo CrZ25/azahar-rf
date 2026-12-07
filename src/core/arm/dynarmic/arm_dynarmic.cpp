@@ -41,6 +41,8 @@
 #include "core/hle/kernel/svc.h"
 #include "core/hle/kernel/vm_manager.h"
 #include "core/memory.h"
+#include "mm3d/tatl_reminders.h"
+#include "mm3d/bomber_approach.h"
 
 #ifndef SIGILL
 constexpr u32 SIGILL = 4;
@@ -58,11 +60,49 @@ public:
         : parent(parent), svc_context(parent.system), memory(parent.memory) {}
     ~DynarmicUserCallbacks() = default;
 
+    bool IsMM3DHookProcess() const {
+        if (!parent.system.MM3DNativeHooksEnabled()) {
+            return false;
+        }
+        const auto& process = parent.system.Kernel().GetCurrentProcess();
+        return process && process->codeset && process->codeset->program_id == 0x0004000000125500ULL;
+    }
+
+    struct MM3DGuestMemory {
+        Memory::MemorySystem& memory;
+        std::optional<u32> Read(u32 address) { return memory.Read32OrNullopt(address); }
+        void Write(u32 address, u32 value) { memory.Write32(address, value); }
+    };
+
     std::optional<std::uint32_t> MemoryReadCode(VAddr vaddr) override {
-        return memory.Read32OrNullopt(vaddr);
+        const auto instruction = memory.Read32OrNullopt(vaddr);
+        if (!instruction || !IsMM3DHookProcess()) {
+            return instruction;
+        }
+        MM3DGuestMemory guest{memory};
+        if (MM3D::TatlReminders::disabled.load() &&
+            MM3D::TatlReminders::Instruction(vaddr, *instruction) != *instruction &&
+            MM3D::TatlReminders::CodeMatches(guest)) {
+            return MM3D::TatlReminders::Instruction(vaddr, *instruction);
+        }
+        if (MM3D::BomberApproach::disabled.load() &&
+            MM3D::BomberApproach::Instruction(vaddr, *instruction) != *instruction &&
+            MM3D::BomberApproach::CodeMatches(guest)) {
+            return MM3D::BomberApproach::Instruction(vaddr, *instruction);
+        }
+        return instruction;
     }
 
     bool MemoryHoldsCode(VAddr vaddr, const std::uint32_t* words, std::size_t count) override {
+        if (IsMM3DHookProcess()) {
+            // The raw page contains the original instruction, not the translated hook.
+            for (std::size_t i = 0; i < count; ++i) {
+                if (MemoryReadCode(vaddr + static_cast<u32>(i * 4)) != words[i]) {
+                    return false;
+                }
+            }
+            return true;
+        }
         auto& pointers = parent.current_page_table->GetPointerArray();
         while (count != 0) {
             const u32 offset = vaddr & Memory::CITRA_PAGE_MASK;
@@ -155,6 +195,32 @@ public:
     }
 
     void CallSVC(std::uint32_t swi) override {
+        if ((swi == MM3D::TatlReminders::SVC ||
+             swi == MM3D::BomberApproach::FirstSVC ||
+             swi == MM3D::BomberApproach::FirstSVC + 1) && IsMM3DHookProcess()) {
+            MM3DGuestMemory guest{memory};
+            auto& r = parent.jit->Regs();
+            if (swi == MM3D::TatlReminders::SVC &&
+                MM3D::TatlReminders::disabled.load() && MM3D::TatlReminders::CodeMatches(guest)) {
+                r[4] = MM3D::TatlReminders::Request(guest, r[0], r[1]);
+                return;
+            }
+            if ((swi == MM3D::BomberApproach::FirstSVC ||
+                 swi == MM3D::BomberApproach::FirstSVC + 1) &&
+                MM3D::BomberApproach::disabled.load() && MM3D::BomberApproach::CodeMatches(guest)) {
+                const bool suppress = MM3D::BomberApproach::Suppress(guest, r[4]);
+                if (swi == MM3D::BomberApproach::FirstSVC) {
+                    const auto original = static_cast<u32>(static_cast<s32>(
+                        static_cast<s16>(memory.Read16(r[5] + 0x8c))));
+                    r[0] = MM3D::BomberApproach::State(original, suppress);
+                } else if (suppress) {
+                    r[15] = MM3D::BomberApproach::ResetPC;
+                } else {
+                    r[1] = 0xf;
+                }
+                return;
+            }
+        }
 #ifdef CITRA_ENABLE_TRACE_MARKERS
         // (timed only in a call of Run that is timed: see TIMED_RUNS)
         const u64 t0 = timing ? HostTicks() : 0;
@@ -815,7 +881,7 @@ std::unique_ptr<Dynarmic::A32::Jit> ARM_Dynarmic::MakeJit() {
 #endif
 
 #if CITRA_ARCH(arm64) && defined(__linux__)
-    config.translate_directly =
+    config.translate_directly = !system.MM3DNativeHooksEnabled() &&
         (Common::TraceMarkers::Experiments4() & Common::TraceMarkers::LegacyTranslation) == 0;
     config.direct_translation_without =
         (Common::TraceMarkers::Experiments4() & Common::TraceMarkers::TranslationWithout) / 256;

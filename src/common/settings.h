@@ -538,6 +538,8 @@ struct Values {
     /// the host can run 32-bit ARM code (Android), the JIT taking only what that cannot run. Off
     /// unless asked for, also where the host's cores can: the JIT runs everything then.
     Setting<bool> use_native_execution{false, Keys::use_native_execution};
+    Setting<bool> mm3d_disable_tatl_reminders{false, Keys::mm3d_disable_tatl_reminders};
+    Setting<bool> mm3d_disable_bomber_approach{false, Keys::mm3d_disable_bomber_approach};
     SwitchableSetting<s32, true> cpu_clock_percentage{100, 5, 400, Keys::cpu_clock_percentage};
     SwitchableSetting<bool> is_new_3ds{true, Keys::is_new_3ds};
     SwitchableSetting<bool> lle_applets{true, Keys::lle_applets};

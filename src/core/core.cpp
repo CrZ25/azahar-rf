@@ -21,6 +21,8 @@
 #include "common/settings.h"
 #include "common/tar_file.h"
 #include "common/trace_markers.h"
+#include "mm3d/tatl_reminders.h"
+#include "mm3d/bomber_approach.h"
 #include "core/arm/arm_interface.h"
 #include "core/arm/exclusive_monitor.h"
 #include "core/hle/service/am/am.h"
@@ -861,6 +863,14 @@ System::ResultStatus System::Init(Frontend::EmuWindow& emu_window,
 
     LOG_DEBUG(HW_Memory, "initialized OK");
 
+    u64 mm3d_program_id = 0;
+    const bool mm3d_title = app_loader &&
+        app_loader->ReadProgramId(mm3d_program_id) == Loader::ResultStatus::Success &&
+        mm3d_program_id == 0x0004000000125500ULL && Settings::values.use_cpu_jit.GetValue();
+    MM3D::TatlReminders::disabled = mm3d_title && Settings::values.mm3d_disable_tatl_reminders.GetValue();
+    MM3D::BomberApproach::disabled = mm3d_title && Settings::values.mm3d_disable_bomber_approach.GetValue();
+    mm3d_native_hooks = MM3D::TatlReminders::disabled.load() || MM3D::BomberApproach::disabled.load();
+
     memory = std::make_unique<Memory::MemorySystem>(*this);
 
     timing = std::make_unique<Timing>(num_cores, Settings::values.cpu_clock_percentage.GetValue(),
@@ -881,7 +891,7 @@ System::ResultStatus System::Init(Frontend::EmuWindow& emu_window,
         if (app_loader) {
             app_loader->ReadProgramId(program_id);
         }
-        const bool keep_code = program_id != 0 && !(Common::TraceMarkers::Experiments() &
+        const bool keep_code = !mm3d_native_hooks && program_id != 0 && !(Common::TraceMarkers::Experiments() &
                                                     Common::TraceMarkers::NoJitCodeCache);
         if (!keep_code) {
             jit_code_cache.reset();
@@ -904,7 +914,8 @@ System::ResultStatus System::Init(Frontend::EmuWindow& emu_window,
 #ifdef CITRA_NCE
         // Where the host's processor runs the game's code itself: the JIT only for what it
         // cannot run as the console would
-        nce_session = NCE::Session::Start(*memory, num_cores);
+        // Instruction substitution is implemented in Dynarmic callbacks, not the native runner.
+        nce_session = mm3d_native_hooks ? nullptr : NCE::Session::Start(*memory, num_cores);
         sync_slack_ticks = nce_session ? NCE::Tunable("sync_ticks", NATIVE_SYNC_SLACK_TICKS)
                                        : JIT_SYNC_SLACK_TICKS;
         least_round_ticks = nce_session ? NCE::Tunable("round_ticks", NATIVE_LEAST_ROUND_TICKS) : 0;

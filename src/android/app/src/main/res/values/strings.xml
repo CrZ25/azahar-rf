@@ -424,6 +424,10 @@
     <string name="cpu_jit">CPU JIT</string>
     <string name="cpu_jit_description">Uses the Just-in-Time (JIT) compiler for CPU emulation. When enabled, game performance will be significantly improved.</string>
     <string name="use_native_execution">Native Code Execution</string>
+    <string name="mm3d_disable_tatl_reminders">MM3D: Disable regular Tatl reminders</string>
+    <string name="mm3d_disable_tatl_reminders_description">Requires USA 1.1 Project Restoration and CPU JIT. Preserves alarm prompts. Restart required.</string>
+    <string name="mm3d_disable_bomber_approach">MM3D: Stop Bombers approaching Link</string>
+    <string name="mm3d_disable_bomber_approach_description">Requires USA 1.1 Project Restoration and CPU JIT. Preserves hide-and-seek behavior. Restart required.</string>
     <string name="use_native_execution_description">Runs the game\'s code directly on this device\'s processor where its cores can run 32-bit ARM code; the JIT takes only what cannot run that way. Needs the CPU JIT. Restart required.</string>
     <string name="use_fastinterp">Use Fast Interpreter</string>
     <string name="use_fastinterp_description">When the CPU JIT is disabled, use the fast interpreter instead of the legacy interpreter. Restart required.</string>

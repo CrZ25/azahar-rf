@@ -11,6 +11,8 @@ foreach(KEY IN ITEMS
     "use_cpu_jit"
     "use_fastinterp"
     "use_native_execution"
+    "mm3d_disable_tatl_reminders"
+    "mm3d_disable_bomber_approach"
     "cpu_clock_percentage"
     "is_new_3ds"
     "lle_applets"

@@ -118,6 +118,8 @@ enum class BooleanSetting(
     CPU_JIT(SettingKeys.use_cpu_jit(), CitraSettings.SECTION_CORE, true),
     USE_FASTINTERP(SettingKeys.use_fastinterp(), CitraSettings.SECTION_CORE, true),
     USE_NATIVE_EXECUTION(SettingKeys.use_native_execution(), CitraSettings.SECTION_CORE, false),
+    MM3D_DISABLE_TATL_REMINDERS(SettingKeys.mm3d_disable_tatl_reminders(), CitraSettings.SECTION_CORE, false),
+    MM3D_DISABLE_BOMBER_APPROACH(SettingKeys.mm3d_disable_bomber_approach(), CitraSettings.SECTION_CORE, false),
     HW_SHADER(SettingKeys.use_hw_shader(), CitraSettings.SECTION_RENDERER, true),
     SHADER_JIT(SettingKeys.use_shader_jit(), CitraSettings.SECTION_RENDERER, true),
     VSYNC(SettingKeys.use_vsync(), CitraSettings.SECTION_RENDERER, true),
@@ -186,7 +188,7 @@ enum class BooleanSetting(
     ),
 
     // On: the releases it looks for are this fork's own (features/updatechecker)
-    CHECK_FOR_UPDATES(SettingKeys.check_for_update_on_start(), CitraSettings.SECTION_MISC, true);
+    CHECK_FOR_UPDATES(SettingKeys.check_for_update_on_start(), CitraSettings.SECTION_MISC, false);
 
     override fun valueFromString(string: String): Boolean? = when (string.trim().lowercase()) {
         "1", "true" -> true
@@ -219,6 +221,8 @@ enum class BooleanSetting(
             DEBUG_RENDERER,
             CPU_JIT,
             USE_FASTINTERP,
+            MM3D_DISABLE_TATL_REMINDERS,
+            MM3D_DISABLE_BOMBER_APPROACH,
             ASYNC_CUSTOM_LOADING,
             SHADERS_ACCURATE_MUL,
             USE_ARTIC_BASE_CONTROLLER,

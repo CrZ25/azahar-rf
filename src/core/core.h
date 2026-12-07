@@ -347,6 +347,8 @@ public:
     std::atomic<double> audio_time_scale{1.0};
     std::chrono::steady_clock::time_point audio_time_scale_updated{};
 
+    [[nodiscard]] bool MM3DNativeHooksEnabled() const { return mm3d_native_hooks; }
+
     /// The code the recompiler produced for the running title, where that is kept
     [[nodiscard]] JitCodeCache* GetJitCodeCache() const {
         return jit_code_cache.get();
@@ -531,6 +533,7 @@ private:
 
     /// ARM11 CPU core
     /// Declared before the cores, which use it for as long as they exist
+    bool mm3d_native_hooks = false;
     std::unique_ptr<JitCodeCache> jit_code_cache;
     /// (Shared for its type to be unknown here: there is none but on one kind of host)
     std::shared_ptr<AheadTranslation> ahead_translation;
