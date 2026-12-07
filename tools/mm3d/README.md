@@ -13,3 +13,5 @@ bash tools/mm3d/check-qol.sh
 ```
 
 Build status: unit tests are not full Android compilation or game runtime tests. No claim of 60 FPS interpolation yet. Porting Dekui's renderer-side camera/vertex/effect replay into RF requires a separate integration and game verification; native screen composition must remain intact. Classic saving, classic time, audio, bloom, and other QoL options are also pending. Do not label the branch as a finished mod or stable APK.
+
+The standalone camera midpoint math and presentation clock are now imported and host-tested as interpolation groundwork. They are intentionally not wired into RF's Vulkan renderer yet: these tests do not prove rendered 60 FPS, and they do not change the lower-screen behavior. CTest runs them alongside the two gameplay hook tests on native host builds.
