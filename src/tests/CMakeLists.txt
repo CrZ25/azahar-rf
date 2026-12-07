@@ -68,3 +68,12 @@ if(NOT ANDROID AND CMAKE_SYSTEM_NAME STREQUAL CMAKE_HOST_SYSTEM_NAME)
         add_test(NAME mm3d_${feature} COMMAND mm3d_${feature}_check)
     endforeach()
 endif()
+
+# DekUI's pure interpolation and camera logic, before binding it to RF render state.
+if(NOT ANDROID AND CMAKE_SYSTEM_NAME STREQUAL CMAKE_HOST_SYSTEM_NAME)
+    foreach(feature IN ITEMS camera_live camera_midpoint interpolation_timeline inventory_interpolation item_slide_interpolation)
+        add_executable(mm3d_${feature}_tests "${PROJECT_SOURCE_DIR}/src/mm3d/${feature}_tests.cpp")
+        target_include_directories(mm3d_${feature}_tests PRIVATE "${PROJECT_SOURCE_DIR}/src")
+        add_test(NAME mm3d_${feature}_tests COMMAND mm3d_${feature}_tests)
+    endforeach()
+endif()
