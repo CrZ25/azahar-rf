@@ -90,7 +90,11 @@ enum class IntSetting(
     MM3D_DAMAGE_MULTIPLIER(SettingKeys.mm3d_damage_multiplier(), CitraSettings.SECTION_CORE, 1),
     MM3D_RED_POTION_HEARTS(SettingKeys.mm3d_red_potion_hearts(), CitraSettings.SECTION_CORE, 20),
     MM3D_BLUE_POTION_HEARTS(SettingKeys.mm3d_blue_potion_hearts(), CitraSettings.SECTION_CORE, 20),
-    MM3D_BOTTLED_FAIRY_HEARTS(SettingKeys.mm3d_bottled_fairy_hearts(), CitraSettings.SECTION_CORE, 10),
+    MM3D_BOTTLED_FAIRY_HEARTS(
+        SettingKeys.mm3d_bottled_fairy_hearts(),
+        CitraSettings.SECTION_CORE,
+        10
+    ),
     MM3D_ACTOR_DRAW_DISTANCE(SettingKeys.mm3d_actor_draw_distance(), CitraSettings.SECTION_CORE, 1),
     MM3D_PROP_DRAW_DISTANCE(SettingKeys.mm3d_prop_draw_distance(), CitraSettings.SECTION_CORE, 1),
     MM3D_CAMERA_FOV(SettingKeys.mm3d_camera_fov(), CitraSettings.SECTION_CORE, 45),

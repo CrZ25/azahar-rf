@@ -118,19 +118,67 @@ enum class BooleanSetting(
     CPU_JIT(SettingKeys.use_cpu_jit(), CitraSettings.SECTION_CORE, true),
     USE_FASTINTERP(SettingKeys.use_fastinterp(), CitraSettings.SECTION_CORE, true),
     USE_NATIVE_EXECUTION(SettingKeys.use_native_execution(), CitraSettings.SECTION_CORE, false),
-    MM3D_DISABLE_TATL_REMINDERS(SettingKeys.mm3d_disable_tatl_reminders(), CitraSettings.SECTION_CORE, false),
-    MM3D_DISABLE_BOMBER_APPROACH(SettingKeys.mm3d_disable_bomber_approach(), CitraSettings.SECTION_CORE, false),
-    MM3D_WEAKER_ENHANCED_DEFENSE(SettingKeys.mm3d_weaker_enhanced_defense(), CitraSettings.SECTION_CORE, false),
-    MM3D_DISABLE_HEART_DROPS(SettingKeys.mm3d_disable_heart_drops(), CitraSettings.SECTION_CORE, false),
-    MM3D_DISABLE_RUPEE_DROPS(SettingKeys.mm3d_disable_rupee_drops(), CitraSettings.SECTION_CORE, false),
-    MM3D_DISABLE_FAIRY_DROPS(SettingKeys.mm3d_disable_fairy_drops(), CitraSettings.SECTION_CORE, false),
-    MM3D_DISABLE_MAGIC_DROPS(SettingKeys.mm3d_disable_magic_drops(), CitraSettings.SECTION_CORE, false),
-    MM3D_DISABLE_AMMO_PICKUPS(SettingKeys.mm3d_disable_ammo_pickups(), CitraSettings.SECTION_CORE, false),
-    MM3D_LOSE_RUPEES_ON_DEATH(SettingKeys.mm3d_lose_rupees_on_death(), CitraSettings.SECTION_CORE, false),
-    MM3D_WORLD_ENDS_ON_DEATH(SettingKeys.mm3d_world_ends_on_death(), CitraSettings.SECTION_CORE, false),
-    MM3D_ADVANCE_SIX_HOURS_ON_DEATH(SettingKeys.mm3d_advance_six_hours_on_death(), CitraSettings.SECTION_CORE, false),
+    MM3D_DISABLE_TATL_REMINDERS(
+        SettingKeys.mm3d_disable_tatl_reminders(),
+        CitraSettings.SECTION_CORE,
+        false
+    ),
+    MM3D_DISABLE_BOMBER_APPROACH(
+        SettingKeys.mm3d_disable_bomber_approach(),
+        CitraSettings.SECTION_CORE,
+        false
+    ),
+    MM3D_WEAKER_ENHANCED_DEFENSE(
+        SettingKeys.mm3d_weaker_enhanced_defense(),
+        CitraSettings.SECTION_CORE,
+        false
+    ),
+    MM3D_DISABLE_HEART_DROPS(
+        SettingKeys.mm3d_disable_heart_drops(),
+        CitraSettings.SECTION_CORE,
+        false
+    ),
+    MM3D_DISABLE_RUPEE_DROPS(
+        SettingKeys.mm3d_disable_rupee_drops(),
+        CitraSettings.SECTION_CORE,
+        false
+    ),
+    MM3D_DISABLE_FAIRY_DROPS(
+        SettingKeys.mm3d_disable_fairy_drops(),
+        CitraSettings.SECTION_CORE,
+        false
+    ),
+    MM3D_DISABLE_MAGIC_DROPS(
+        SettingKeys.mm3d_disable_magic_drops(),
+        CitraSettings.SECTION_CORE,
+        false
+    ),
+    MM3D_DISABLE_AMMO_PICKUPS(
+        SettingKeys.mm3d_disable_ammo_pickups(),
+        CitraSettings.SECTION_CORE,
+        false
+    ),
+    MM3D_LOSE_RUPEES_ON_DEATH(
+        SettingKeys.mm3d_lose_rupees_on_death(),
+        CitraSettings.SECTION_CORE,
+        false
+    ),
+    MM3D_WORLD_ENDS_ON_DEATH(
+        SettingKeys.mm3d_world_ends_on_death(),
+        CitraSettings.SECTION_CORE,
+        false
+    ),
+    MM3D_ADVANCE_SIX_HOURS_ON_DEATH(
+        SettingKeys.mm3d_advance_six_hours_on_death(),
+        CitraSettings.SECTION_CORE,
+        false
+    ),
     MM3D_FAST_TIME(SettingKeys.mm3d_fast_time(), CitraSettings.SECTION_CORE, false),
-    MM3D_SWORD_ACTIVATE_OWLS(SettingKeys.mm3d_sword_activate_owls(), CitraSettings.SECTION_CORE, false),
+    MM3D_SWORD_ACTIVATE_OWLS(
+        SettingKeys.mm3d_sword_activate_owls(),
+        CitraSettings.SECTION_CORE,
+        false
+    ),
     HW_SHADER(SettingKeys.use_hw_shader(), CitraSettings.SECTION_RENDERER, true),
     SHADER_JIT(SettingKeys.use_shader_jit(), CitraSettings.SECTION_RENDERER, true),
     VSYNC(SettingKeys.use_vsync(), CitraSettings.SECTION_RENDERER, true),
