@@ -4,7 +4,9 @@
 
 package org.citra.citra_emu.features.settings.ui
 
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
 import android.content.res.Resources
 import android.hardware.camera2.CameraAccessException
@@ -1003,6 +1005,45 @@ class SettingsFragmentPresenter(
         }
     }
 
+    private fun openExternalFrameGeneration() {
+        val activity = settingsActivity
+        val launch = activity.packageManager.getLaunchIntentForPackage("com.lsfg.android")
+        if (launch == null) {
+            MaterialAlertDialogBuilder(activity)
+                .setTitle(R.string.lsfg_external_title)
+                .setMessage(R.string.lsfg_external_missing)
+                .setPositiveButton(R.string.lsfg_external_download) { _, _ ->
+                    try {
+                        activity.startActivity(
+                            Intent(
+                                Intent.ACTION_VIEW,
+                                android.net.Uri.parse(
+                                    "https://github.com/FrankBarretta/LSFG-Android/releases"
+                                )
+                            )
+                        )
+                    } catch (_: ActivityNotFoundException) {
+                        // No browser installed.
+                    }
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+            return
+        }
+        MaterialAlertDialogBuilder(activity)
+            .setTitle(R.string.lsfg_external_title)
+            .setMessage(R.string.lsfg_external_instructions)
+            .setPositiveButton(R.string.lsfg_external_open) { _, _ ->
+                try {
+                    activity.startActivity(launch)
+                } catch (_: ActivityNotFoundException) {
+                    // The companion was removed after the dialog opened.
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
     /** Sets the shader or the preset picked, the other cleared (both cleared for none) */
     private fun setPostProcessingShader(shader: String, preset: String) {
         var changed = false
@@ -1270,6 +1311,15 @@ class SettingsFragmentPresenter(
                     0,
                     { openShaderBrowser() },
                     { postProcessingShaderValue() }
+                )
+            )
+            add(
+                RunnableSetting(
+                    R.string.lsfg_external_title,
+                    R.string.lsfg_external_description,
+                    true,
+                    0,
+                    { openExternalFrameGeneration() }
                 )
             )
             add(
