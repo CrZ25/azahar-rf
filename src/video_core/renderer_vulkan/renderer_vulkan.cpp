@@ -636,7 +636,7 @@ void RendererVulkan::RenderToWindow(PresentWindow& window, const Layout::Framebu
     }
     window.SetNativeScale(native_scale);
 #endif
-    if ((mm3d_interpolation && preset_runner->Active() && layout.top_screen_enabled) ||
+    if ((mm3d_interpolation && interpolation_headroom.Allowed() && preset_runner->Active() && layout.top_screen_enabled) ||
         !Settings::values.use_skip_duplicate_frames.GetValue() ||
         Core::PerfStats::game_frames_updated) {
         const bool direct = window.DrawsIntoSwapchain();
@@ -1640,7 +1640,7 @@ void RendererVulkan::DrawScreens(Frame* frame, const Layout::FramebufferLayout& 
 
     std::optional<std::array<ScreenInfo, 3>> before_presets;
     const bool apply_preset = !mm3d_interpolation ||
-        (temporal && layout.top_screen_enabled &&
+        (interpolation_headroom.Allowed() && temporal && layout.top_screen_enabled &&
          (!isSecondaryWindow || !render_window.GetFramebufferLayout().top_screen_enabled));
     if (apply_preset && preset_runner->Active() &&
         layout.render_3d_mode == Settings::StereoRenderOption::Off) {
@@ -1710,6 +1710,7 @@ void RendererVulkan::DrawScreens(Frame* frame, const Layout::FramebufferLayout& 
 void RendererVulkan::LoadShaderPreset() {
     const std::string& preset = Settings::values.shader_preset.GetValue();
     mm3d_interpolation = preset == MM3D_INTERPOLATION_PRESET;
+    interpolation_headroom.Reset();
     if (preset.empty()) {
         preset_runner->Load({});
     } else if (mm3d_interpolation) {
@@ -1978,7 +1979,7 @@ void RendererVulkan::Compose() {
             ? secondary_window->GetFramebufferLayout()
             : layout;
     const bool present_image = native_present ||
-        (mm3d_interpolation && preset_runner->Active() && top_layout.top_screen_enabled &&
+        (mm3d_interpolation && interpolation_headroom.Allowed() && preset_runner->Active() && top_layout.top_screen_enabled &&
          top_layout.render_3d_mode == Settings::StereoRenderOption::Off);
     if (present_image) {
         PrepareRendertarget();
@@ -2305,6 +2306,11 @@ std::optional<std::chrono::nanoseconds> RendererVulkan::TakeGpuTime(bool wanted)
     // (Always measured, for the log)
     const auto busy = scheduler.TakeGpuTime(true);
     reported_busy += busy.value_or(std::chrono::nanoseconds{});
+    if (mm3d_interpolation && interpolation_headroom.Observe(busy)) {
+        preset_runner->ResetHistory();
+        LOG_INFO(Render_Vulkan, "Frame interpolation GPU headroom: {}",
+                 interpolation_headroom.Allowed() ? "resumed" : "native fallback");
+    }
     return wanted ? busy : std::nullopt;
 }
 

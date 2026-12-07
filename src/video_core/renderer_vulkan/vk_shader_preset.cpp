@@ -193,6 +193,8 @@ vk::ImageView ShaderPresetRunner::Run(u32 screen, u32 width, u32 height) {
 
     frame_vk_opt_t options{};
     options.version = LIBRASHADER_CURRENT_VERSION;
+    options.clear_history = clear_history;
+    clear_history = false;
     options.frame_direction = 1;
     options.total_subframes = 1;
     options.current_subframe = 1;

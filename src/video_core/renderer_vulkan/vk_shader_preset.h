@@ -56,6 +56,8 @@ public:
     vk::ImageView Run(u32 screen, u32 width, u32 height);
 
     /// Counts a frame, for the presets that change with time
+    void ResetHistory() noexcept { clear_history = true; }
+
     void EndFrame() noexcept {
         frame_count++;
     }
@@ -88,6 +90,7 @@ private:
     std::array<Image, 2> sources{};
     std::array<Image, 2> outputs{};
     std::size_t frame_count{};
+    bool clear_history{};
 };
 
 } // namespace Vulkan

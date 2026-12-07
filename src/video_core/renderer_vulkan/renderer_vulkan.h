@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "mm3d/gpu_headroom.h"
 #include <array>
 #include <chrono>
 #include <optional>
@@ -260,6 +261,7 @@ private:
     /// RetroArch shader presets
     std::unique_ptr<ShaderPresetRunner> preset_runner;
     bool mm3d_interpolation{};
+    MM3D::GpuHeadroom interpolation_headroom;
 
     std::array<ScreenInfo, 3> screen_infos{};
     PresentUniformData draw_info{};
