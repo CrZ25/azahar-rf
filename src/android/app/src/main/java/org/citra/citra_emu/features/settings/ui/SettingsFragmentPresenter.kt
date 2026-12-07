@@ -2486,6 +2486,31 @@ class SettingsFragmentPresenter(
                 )
             )
             add(
+                SliderSetting(
+                    editingSettings, IntSetting.MM3D_CAMERA_FOV,
+                    R.string.mm3d_camera_fov, 0, 45, 70, "°",
+                    IntSetting.MM3D_CAMERA_FOV.key,
+                    IntSetting.MM3D_CAMERA_FOV.defaultValue.toFloat()
+                )
+            )
+            add(
+                SliderSetting(
+                    editingSettings, IntSetting.MM3D_CUTSCENE_FOV,
+                    R.string.mm3d_cutscene_fov, 0, 45, 70, "°",
+                    IntSetting.MM3D_CUTSCENE_FOV.key,
+                    IntSetting.MM3D_CUTSCENE_FOV.defaultValue.toFloat()
+                )
+            )
+            add(
+                SwitchSetting(
+                    editingSettings, BooleanSetting.MM3D_SWORD_ACTIVATE_OWLS,
+                    R.string.mm3d_sword_activate_owls,
+                    R.string.mm3d_sword_activate_owls_description,
+                    BooleanSetting.MM3D_SWORD_ACTIVATE_OWLS.key,
+                    BooleanSetting.MM3D_SWORD_ACTIVATE_OWLS.defaultValue
+                )
+            )
+            add(
                 SwitchSetting(
                     editingSettings,
                     BooleanSetting.USE_FASTINTERP,

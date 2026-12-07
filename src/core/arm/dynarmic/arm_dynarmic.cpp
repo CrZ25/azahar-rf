@@ -50,6 +50,8 @@
 #include "mm3d/prop_draw_distance.h"
 #include "mm3d/actor_draw_distance.h"
 #include "mm3d/vegetation_draw_distance.h"
+#include "mm3d/owl_sword.h"
+#include "mm3d/camera_live.h"
 
 #ifndef SIGILL
 constexpr u32 SIGILL = 4;
@@ -146,6 +148,21 @@ public:
             const auto process=parent.system.Kernel().GetCurrentProcess();
             if(process&&process->codeset&&process->codeset->program_id==0x0004000000125500ULL&&MM3D::FastTime::CodeMatches(code))
                 return MM3D::FastTime::Instruction(vaddr,*instruction);
+        }
+        if (MM3D::OwlSword::enabled.load() &&
+            (MM3D::OwlSword::Instruction(vaddr, *instruction) != *instruction ||
+             MM3D::OwlIntro::Instruction(vaddr, *instruction) != *instruction) &&
+            MM3D::OwlSword::CodeMatches(guest) && MM3D::OwlIntro::CodeMatches(guest)) {
+            auto patched = MM3D::OwlSword::Instruction(vaddr, *instruction);
+            if (patched != *instruction) return patched;
+            patched = MM3D::OwlIntro::Instruction(vaddr, *instruction);
+            if (patched != *instruction) return patched;
+        }
+        if ((MM3D::CameraLive::desired_fov.load() != 45.f ||
+             MM3D::CameraLive::desired_cutscene_fov.load() != 45.f) &&
+            MM3D::CameraLive::ProjectionInstruction(vaddr, *instruction) != *instruction &&
+            MM3D::CameraLive::CodeMatches(guest, vaddr)) {
+            return MM3D::CameraLive::ProjectionInstruction(vaddr, *instruction);
         }
         return instruction;
     }
@@ -253,6 +270,34 @@ public:
 
     void CallSVC(std::uint32_t swi) override {
         if (IsMM3DHookProcess()) {
+            if (swi == MM3D::OwlIntro::FirstSVC || swi == MM3D::OwlIntro::FirstSVC + 1 ||
+                swi == MM3D::OwlSword::FirstSVC || swi == MM3D::OwlSword::FirstSVC + 1 ||
+                swi == MM3D::OwlSword::TriggerSVC) {
+                MM3DGuestMemory guest{memory};
+                auto& r = parent.jit->Regs();
+                if (swi == MM3D::OwlIntro::FirstSVC) MM3D::OwlIntro::Enter(r);
+                else if (swi == MM3D::OwlIntro::FirstSVC + 1)
+                    r[0] = MM3D::OwlIntro::TatlFlags(memory.Read8(r[0] + 0x2d3));
+                else if (swi == MM3D::OwlSword::TriggerSVC) MM3D::OwlSword::StrikeTrigger(guest, r);
+                else if (swi == MM3D::OwlSword::FirstSVC) {
+                    r[4] = r[0];
+                    MM3D::OwlSword::Update(guest, r[4]);
+                } else if (MM3D::OwlSword::Locked(guest, r[0])) r[0] = 0;
+                else { r[14] = MM3D::OwlSword::OfferPC + 4; r[15] = 0x3c322c; }
+                return;
+            }
+            if (swi == MM3D::CameraLive::ProjectionSVC) {
+                MM3DGuestMemory guest{memory};
+                const auto projection = parent.jit->Regs()[4];
+                const u32 native = memory.Read32(projection + 0x18);
+                // Keep non-world projections native, including lower-screen and menu views.
+                const bool main_projection = guest.Read(MM3D::CameraLive::CameraPointer) == projection &&
+                    guest.Read(projection + 4) == 0 && guest.Read(projection + 8) == 400 &&
+                    guest.Read(projection + 12) == 0 && guest.Read(projection + 16) == 240;
+                parent.jit->ExtRegs()[0] = main_projection ? MM3D::CameraLive::ProjectionValue(
+                    native, MM3D::CameraLive::ConfiguredFov(guest, projection)) : native;
+                return;
+            }
             if(swi>=MM3D::BottleHealing::FirstSVC&&swi<MM3D::BottleHealing::FirstSVC+3) {
                 struct GuestMemory {Memory::MemorySystem& memory;std::optional<u32> Read(u32 at){return memory.Read32OrNullopt(at);}} guest{memory};
                 MM3D::BottleHealing::Apply(guest,parent.jit->Regs(),swi-MM3D::BottleHealing::FirstSVC,

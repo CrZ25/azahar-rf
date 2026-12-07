@@ -156,6 +156,9 @@ static const char* android_config_default_file_content = (BOOST_HANA_STRING(R"(
 )") DECLARE_KEY(mm3d_world_ends_on_death) BOOST_HANA_STRING(R"(
 )") DECLARE_KEY(mm3d_advance_six_hours_on_death) BOOST_HANA_STRING(R"(
 )") DECLARE_KEY(mm3d_fast_time) BOOST_HANA_STRING(R"(
+)") DECLARE_KEY(mm3d_sword_activate_owls) BOOST_HANA_STRING(R"(
+)") DECLARE_KEY(mm3d_camera_fov) BOOST_HANA_STRING(R"(
+)") DECLARE_KEY(mm3d_cutscene_fov) BOOST_HANA_STRING(R"(
 
 # Change the Clock Frequency of the emulated 3DS CPU.
 # Underclocking can increase the performance of the game at the risk of freezing.

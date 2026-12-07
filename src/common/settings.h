@@ -556,6 +556,9 @@ struct Values {
     Setting<bool> mm3d_world_ends_on_death{false, Keys::mm3d_world_ends_on_death};
     Setting<bool> mm3d_advance_six_hours_on_death{false, Keys::mm3d_advance_six_hours_on_death};
     Setting<bool> mm3d_fast_time{false, Keys::mm3d_fast_time};
+    Setting<bool> mm3d_sword_activate_owls{false, Keys::mm3d_sword_activate_owls};
+    Setting<s32, true> mm3d_camera_fov{45, 45, 70, Keys::mm3d_camera_fov};
+    Setting<s32, true> mm3d_cutscene_fov{45, 45, 70, Keys::mm3d_cutscene_fov};
     SwitchableSetting<s32, true> cpu_clock_percentage{100, 5, 400, Keys::cpu_clock_percentage};
     SwitchableSetting<bool> is_new_3ds{true, Keys::is_new_3ds};
     SwitchableSetting<bool> lle_applets{true, Keys::lle_applets};

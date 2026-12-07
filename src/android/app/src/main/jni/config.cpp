@@ -214,6 +214,9 @@ void Config::ReadValues() {
     ReadSetting("Core", Settings::values.mm3d_world_ends_on_death);
     ReadSetting("Core", Settings::values.mm3d_advance_six_hours_on_death);
     ReadSetting("Core", Settings::values.mm3d_fast_time);
+    ReadSetting("Core", Settings::values.mm3d_sword_activate_owls);
+    ReadSetting("Core", Settings::values.mm3d_camera_fov);
+    ReadSetting("Core", Settings::values.mm3d_cutscene_fov);
     ReadSetting("Core", Settings::values.cpu_clock_percentage);
 
     // Renderer

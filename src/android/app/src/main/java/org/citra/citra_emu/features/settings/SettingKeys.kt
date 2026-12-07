@@ -31,6 +31,9 @@ object SettingKeys {
     external fun mm3d_world_ends_on_death(): String
     external fun mm3d_advance_six_hours_on_death(): String
     external fun mm3d_fast_time(): String
+    external fun mm3d_sword_activate_owls(): String
+    external fun mm3d_camera_fov(): String
+    external fun mm3d_cutscene_fov(): String
     external fun cpu_clock_percentage(): String
     external fun is_new_3ds(): String
     external fun lle_applets(): String

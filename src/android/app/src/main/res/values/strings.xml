@@ -443,6 +443,10 @@
     <string name="mm3d_world_ends_on_death">MM3D: World ends on death</string>
     <string name="mm3d_advance_six_hours_on_death">MM3D: Advance six hours on death</string>
     <string name="mm3d_fast_time">MM3D: Fast time</string>
+    <string name="mm3d_camera_fov">MM3D: Gameplay camera FOV (45° native)</string>
+    <string name="mm3d_cutscene_fov">MM3D: Cutscene camera FOV (45° native)</string>
+    <string name="mm3d_sword_activate_owls">MM3D: Activate owl statues with sword</string>
+    <string name="mm3d_sword_activate_owls_description">Requires USA 1.1 Project Restoration and CPU JIT. Feather statues remain native. Restart required.</string>
     <string name="mm3d_gameplay_restart_description">Optional USA 1.1 gameplay modifier. Requires CPU JIT and restart. Unsupported code signatures stay native.</string>
     <string name="mm3d_disable_bomber_approach_description">Requires USA 1.1 Project Restoration and CPU JIT. Preserves hide-and-seek behavior. Restart required.</string>
     <string name="use_native_execution_description">Runs the game\'s code directly on this device\'s processor where its cores can run 32-bit ARM code; the JIT takes only what cannot run that way. Needs the CPU JIT. Restart required.</string>

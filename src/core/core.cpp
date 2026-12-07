@@ -30,6 +30,8 @@
 #include "mm3d/prop_draw_distance.h"
 #include "mm3d/actor_draw_distance.h"
 #include "mm3d/vegetation_draw_distance.h"
+#include "mm3d/owl_sword.h"
+#include "mm3d/camera_live.h"
 #include "core/arm/arm_interface.h"
 #include "core/arm/exclusive_monitor.h"
 #include "core/hle/service/am/am.h"
@@ -892,7 +894,14 @@ System::ResultStatus System::Init(Frontend::EmuWindow& emu_window,
     MM3D::DeathPenalties::world_ends = mm3d_title && Settings::values.mm3d_world_ends_on_death.GetValue();
     MM3D::DeathPenalties::advance_six_hours = mm3d_title && Settings::values.mm3d_advance_six_hours_on_death.GetValue();
     MM3D::FastTime::enabled = mm3d_title && Settings::values.mm3d_fast_time.GetValue();
+    MM3D::OwlSword::enabled = mm3d_title && Settings::values.mm3d_sword_activate_owls.GetValue();
+    MM3D::OwlIntro::disabled = MM3D::OwlSword::enabled.load();
+    MM3D::CameraLive::SetFov(mm3d_title ? Settings::values.mm3d_camera_fov.GetValue() : 45);
+    MM3D::CameraLive::SetCutsceneFov(mm3d_title ? Settings::values.mm3d_cutscene_fov.GetValue() : 45);
     mm3d_native_hooks =
+        MM3D::OwlSword::enabled.load() ||
+        MM3D::CameraLive::desired_fov.load() != 45.f ||
+        MM3D::CameraLive::desired_cutscene_fov.load() != 45.f ||
         MM3D::TatlReminders::disabled.load() ||
         MM3D::BomberApproach::disabled.load() ||
         MM3D::Difficulty::damage_multiplier.load() != 1 ||
