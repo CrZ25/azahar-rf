@@ -59,6 +59,7 @@ import org.citra.citra_emu.features.settings.utils.SettingsFile
 import org.citra.citra_emu.fragments.ResetSettingsDialogFragment
 import org.citra.citra_emu.utils.BirthdayMonth
 import org.citra.citra_emu.utils.BuildUtil
+import org.citra.citra_emu.utils.FrameGenerationRates
 import org.citra.citra_emu.utils.GraphicsUtil
 import org.citra.citra_emu.utils.Log
 import org.citra.citra_emu.utils.ShaderPack
@@ -1030,15 +1031,68 @@ class SettingsFragmentPresenter(
                 .show()
             return
         }
+        val key = "lsfg_source_fps_" + gameId.ifEmpty { "global" }
+        val sources = intArrayOf(15, 20, 24, 25, 30, 40, 48, 50, 60, 72, 90)
+        val labels = sources.map { "$it FPS" }.toTypedArray()
+        val saved = preferences.getInt(key, 30)
         MaterialAlertDialogBuilder(activity)
-            .setTitle(R.string.lsfg_external_title)
-            .setMessage(R.string.lsfg_external_instructions)
-            .setPositiveButton(R.string.lsfg_external_open) { _, _ ->
-                try {
-                    activity.startActivity(launch)
-                } catch (_: ActivityNotFoundException) {
-                    // The companion was removed after the dialog opened.
-                }
+            .setTitle(R.string.lsfg_source_title)
+            .setSingleChoiceItems(labels, sources.indexOf(saved)) { dialog, index ->
+                dialog.dismiss()
+                val source = sources[index]
+                preferences.edit().putInt(key, source).apply()
+                showExternalFrameRates(source, launch)
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun showExternalFrameRates(source: Int, launch: Intent) {
+        val activity = settingsActivity
+        @Suppress("DEPRECATION")
+        val display = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            activity.display
+        } else {
+            activity.windowManager.defaultDisplay
+        }
+        val refreshRates = display?.supportedModes
+            ?.map { it.refreshRate.roundToInt() }
+            ?.distinct()
+            ?.sorted()
+            .orEmpty()
+        val choices = refreshRates.flatMap { refresh ->
+            FrameGenerationRates.multipliers(source, refresh).map { multiplier ->
+                "$source → ${source * multiplier} FPS · ${multiplier}× · $refresh Hz"
+            }
+        }
+        if (choices.isEmpty()) {
+            MaterialAlertDialogBuilder(activity)
+                .setTitle(R.string.lsfg_external_title)
+                .setMessage(R.string.lsfg_no_divisible_rate)
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
+            return
+        }
+        MaterialAlertDialogBuilder(activity)
+            .setTitle(R.string.lsfg_rate_title)
+            .setItems(choices.toTypedArray()) { _, index ->
+                val chosen = choices[index]
+                preferences.edit()
+                    .putString("lsfg_rate_" + gameId.ifEmpty { "global" }, chosen)
+                    .apply()
+                fragmentView.loadSettingsList()
+                MaterialAlertDialogBuilder(activity)
+                    .setTitle(chosen)
+                    .setMessage(R.string.lsfg_external_instructions)
+                    .setPositiveButton(R.string.lsfg_external_open) { _, _ ->
+                        try {
+                            activity.startActivity(launch)
+                        } catch (_: ActivityNotFoundException) {
+                            // Companion was removed.
+                        }
+                    }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show()
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
@@ -1319,7 +1373,8 @@ class SettingsFragmentPresenter(
                     R.string.lsfg_external_description,
                     true,
                     0,
-                    { openExternalFrameGeneration() }
+                    { openExternalFrameGeneration() },
+                    { preferences.getString("lsfg_rate_" + gameId.ifEmpty { "global" }, "") ?: "" }
                 )
             )
             add(

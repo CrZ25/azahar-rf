@@ -320,6 +320,9 @@
     <string name="lsfg_external_missing">The LSFG Android companion is not installed. Download it separately and supply your own legitimate Lossless Scaling DLL. No proprietary files are bundled.</string>
     <string name="lsfg_external_instructions">Disable built-in interpolation before using LSFG. In the companion, select this emulator as a target app and choose your frame multiplier. Its capture overlay is external and dual-screen compatibility is not verified. No per-game LSFG profile is applied by this emulator.</string>
     <string name="lsfg_external_download">Open releases</string>
+    <string name="lsfg_source_title">Stable native game FPS</string>
+    <string name="lsfg_rate_title">Recommended LSFG output and display mode</string>
+    <string name="lsfg_no_divisible_rate">No exact integer frame-generation rate matches an advertised display mode. Keep native rendering or change the display mode.</string>
     <string name="lsfg_external_open">Open LSFG</string>
     <string name="mm3d_interpolation_experimental">MM3D 60 FPS interpolation (experimental)</string>
     <string name="shader_folder_retroarch">RetroArch</string>

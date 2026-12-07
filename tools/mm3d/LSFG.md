@@ -16,3 +16,11 @@ or allocate two input AHardwareBuffers, keep them alive through dispatch, alloca
 one output per generated frame, synchronize queue ownership across Vulkan devices,
 and independently schedule top-screen output. The reference checkout's DXBC
 submodule could not be fetched in this environment, so no native backend was built.
+
+The configuration helper remembers a selected native FPS and recommended multiplier
+per ROM (or globally). It enumerates Android-advertised display modes and offers
+only integer factors 2–8 whose output evenly divides the selected refresh.
+The user manually configures the chosen rate in the companion; the helper does
+not alter the game speed or program the companion. A 40 FPS source can target
+120 Hz with 3x, and 60 FPS can target 120 Hz with 2x. Do not intentionally
+underrun the guest to manufacture a desired divisor.
