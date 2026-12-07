@@ -1973,6 +1973,12 @@ void RendererVulkan::Compose() {
     // The image of the last VBlank again would be composed and queued a second time for
     // nothing, and in the queue it gets in the way of the images that differ: it delays the
     // next one or takes the place of the one before.
+    if (mm3d_interpolation &&
+        interpolation_headroom.ObserveThermal(MM3D::thermal_status.load(std::memory_order_relaxed))) {
+        preset_runner->ResetHistory();
+        LOG_INFO(Render_Vulkan, "Frame interpolation thermal guard: {}",
+                 interpolation_headroom.Allowed() ? "resumed" : "native fallback");
+    }
     const bool native_present = ShouldPresentImage();
     const auto& top_layout =
         secondaryWindowEnabled && secondary_window && !layout.top_screen_enabled

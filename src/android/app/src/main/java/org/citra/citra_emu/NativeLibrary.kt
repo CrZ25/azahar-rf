@@ -243,6 +243,8 @@ object NativeLibrary {
      */
     external fun setShaderPresetFolder(folder: String)
 
+    external fun setInterpolationThermalStatus(status: Int)
+
     /**
      * Returns whether the app can run RetroArch shader presets (librashader is in it).
      */

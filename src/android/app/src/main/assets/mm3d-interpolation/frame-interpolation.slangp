@@ -1,11 +1,16 @@
 # Experimental motion-compensated top-screen interpolation; GPL-3.0-or-later.
-shaders = 2
-shader0 = "motion.slang"
+shaders = 3
+shader0 = "luma.slang"
 filter_linear0 = true
 scale_type0 = absolute
-scale_x0 = 80
-scale_y0 = 48
-shader1 = "midpoint.slang"
+scale_x0 = 160
+scale_y0 = 96
+shader1 = "motion.slang"
 filter_linear1 = true
-scale_type1 = viewport
-scale1 = 1.0
+scale_type1 = absolute
+scale_x1 = 80
+scale_y1 = 48
+shader2 = "midpoint.slang"
+filter_linear2 = true
+scale_type2 = viewport
+scale2 = 1.0

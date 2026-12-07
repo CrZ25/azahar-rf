@@ -37,7 +37,7 @@ object ShaderPack {
         return try {
             folder.mkdirs()
             target.mkdirs()
-            for (name in listOf("frame-interpolation.slangp", "motion.slang", "midpoint.slang")) {
+            for (name in listOf("frame-interpolation.slangp", "luma.slang", "motion.slang", "midpoint.slang")) {
                 CitraApplication.appContext.assets.open("mm3d-interpolation/$name").use { input ->
                     File(target, name).outputStream().use { output -> input.copyTo(output) }
                 }

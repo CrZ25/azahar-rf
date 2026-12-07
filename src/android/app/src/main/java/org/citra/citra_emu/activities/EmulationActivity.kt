@@ -12,6 +12,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -286,6 +287,19 @@ class EmulationActivity : AppCompatActivity() {
     // On some devices, the system bars will not disappear on first boot or after some
     // rotations. Here we set full screen immersive repeatedly in onResume and in
     // onWindowFocusChanged to prevent the unwanted status bar state.
+    private val interpolationThermalListener = PowerManager.OnThermalStatusChangedListener {
+        NativeLibrary.setInterpolationThermalStatus(it)
+    }
+    private var interpolationThermalRegistered = false
+
+    override fun onStart() {
+        super.onStart()
+        val power = getSystemService(PowerManager::class.java) ?: return
+        NativeLibrary.setInterpolationThermalStatus(power.currentThermalStatus)
+        power.addThermalStatusListener(mainExecutor, interpolationThermalListener)
+        interpolationThermalRegistered = true
+    }
+
     override fun onResume() {
         enableFullscreenImmersive()
         if (isEmulationReady) {
@@ -302,6 +316,11 @@ class EmulationActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        if (interpolationThermalRegistered) {
+            getSystemService(PowerManager::class.java)
+                ?.removeThermalStatusListener(interpolationThermalListener)
+            interpolationThermalRegistered = false
+        }
         secondaryDisplayManager.releasePresentation()
         super.onStop()
     }

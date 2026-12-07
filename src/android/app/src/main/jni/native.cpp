@@ -59,6 +59,7 @@
 #include "jni/config.h"
 #include "jni/driver_probe.h"
 #include "network/announce_multiplayer_session.h"
+#include "mm3d/gpu_headroom.h"
 
 #ifdef ENABLE_OPENGL
 #include "jni/emu_window/emu_window_gl.h"
@@ -1144,6 +1145,12 @@ void Java_org_citra_citra_1emu_NativeLibrary_setShaderPresetFolder(JNIEnv* env,
                                                                    [[maybe_unused]] jobject obj,
                                                                    jstring j_folder) {
     VideoCore::SetShaderPresetFolder(GetJString(env, j_folder));
+}
+
+void Java_org_citra_citra_1emu_NativeLibrary_setInterpolationThermalStatus(
+    [[maybe_unused]] JNIEnv* env, [[maybe_unused]] jobject obj, jint status) {
+    MM3D::thermal_status.store(std::clamp(static_cast<int>(status), 0, 6),
+                               std::memory_order_relaxed);
 }
 
 jboolean Java_org_citra_citra_1emu_NativeLibrary_isShaderPresetSupported(

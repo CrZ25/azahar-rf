@@ -18,8 +18,7 @@ void main() {
 #pragma stage fragment
 layout(location = 0) in vec2 vTexCoord;
 layout(location = 0) out vec4 FragColor;
-layout(set = 0, binding = 1) uniform sampler2D Original;
-layout(set = 0, binding = 2) uniform sampler2D OriginalHistory1;
+layout(set = 0, binding = 1) uniform sampler2D Source;
 
 // Work in native 3DS pixel units, independent of internal resolution.
 vec2 unitPixel() {
@@ -30,8 +29,7 @@ float difference(vec2 p, vec2 motion) {
     vec2 a = p - motion * 0.5, b = p + motion * 0.5;
     if (any(lessThan(min(a,b), vec2(0.0))) || any(greaterThan(max(a,b), vec2(1.0))))
         return 1.0;
-    return dot(abs(texture(OriginalHistory1, a).rgb - texture(Original, b).rgb),
-               vec3(0.299, 0.587, 0.114));
+    return abs(texture(Source, a).r - texture(Source, b).g);
 }
 float cost(vec2 p, vec2 motion, vec2 pixel) {
     vec2 d = pixel * 2.0;

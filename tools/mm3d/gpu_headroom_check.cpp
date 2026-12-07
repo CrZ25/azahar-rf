@@ -12,4 +12,10 @@ int main() {
     guard.Reset();
     for (int i=0;i<120;i++) guard.Observe(std::nullopt);
     assert(guard.Allowed());
+    assert(guard.ObserveThermal(3));
+    assert(!guard.Allowed());
+    assert(!guard.ObserveThermal(2));
+    assert(!guard.Allowed());
+    assert(guard.ObserveThermal(1));
+    assert(guard.Allowed());
 }
