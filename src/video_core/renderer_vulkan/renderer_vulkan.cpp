@@ -672,7 +672,7 @@ void RendererVulkan::RenderToWindow(PresentWindow& window, const Layout::Framebu
         clear_color.float32[2] = Settings::values.bg_blue.GetValue();
         clear_color.float32[3] = 1.0f;
 
-        const bool interpolated = DrawScreens(frame, layout, flipped);
+        DrawScreens(frame, layout, flipped);
         frame_rotation = 0;
         if (direct) {
             // (Of a frame that gets its image on the render thread they are not known yet)
@@ -681,9 +681,6 @@ void RendererVulkan::RenderToWindow(PresentWindow& window, const Layout::Framebu
             scheduler.Flush(frame->render_ready);
         }
         window.Present(frame, composing_vblank);
-        if (interpolated) {
-            system.perf_stats->QueueInterpolatedFrame();
-        }
         if ((secondaryWindowEnabled && isSecondaryWindow) || (!secondaryWindowEnabled)) {
             Core::PerfStats::game_frames_updated = false;
             screenRendered = true;
@@ -1624,9 +1621,11 @@ void RendererVulkan::DrawBottomScreen(const Layout::FramebufferLayout& layout,
     }
 }
 
-bool RendererVulkan::DrawScreens(Frame* frame, const Layout::FramebufferLayout& layout,
+void RendererVulkan::DrawScreens(Frame* frame, const Layout::FramebufferLayout& layout,
                                  bool flipped, bool temporal) {
     drawn_frame = frame;
+    frame->interpolated = false;
+    frame->interpolation_stats = nullptr;
     if (settings.bg_color_update_requested.exchange(false)) {
         clear_color.float32[0] = Settings::values.bg_red.GetValue();
         clear_color.float32[1] = Settings::values.bg_green.GetValue();
@@ -1642,7 +1641,6 @@ bool RendererVulkan::DrawScreens(Frame* frame, const Layout::FramebufferLayout& 
         layout.render_3d_mode == Settings::StereoRenderOption::ReverseInterlaced;
 
     std::optional<std::array<ScreenInfo, 3>> before_presets;
-    bool interpolated = false;
     const bool apply_preset = !mm3d_interpolation ||
         (interpolation_headroom.Allowed() && temporal && layout.top_screen_enabled &&
          (!isSecondaryWindow || !render_window.GetFramebufferLayout().top_screen_enabled));
@@ -1652,7 +1650,7 @@ bool RendererVulkan::DrawScreens(Frame* frame, const Layout::FramebufferLayout& 
         current_pipeline = 0;
         const bool midpoint = mm3d_interpolation && interpolate_this_vblank &&
                               preset_runner->HasHistory();
-        interpolated = RunShaderPresets(*frame, layout, midpoint) && midpoint;
+        RunShaderPresets(*frame, layout, midpoint);
     }
 
     // (Before PrepareDraw, which asks whether a screen is shown smaller than its image)
@@ -1713,7 +1711,6 @@ bool RendererVulkan::DrawScreens(Frame* frame, const Layout::FramebufferLayout& 
         screen_infos = *before_presets;
         preset_runner->EndFrame();
     }
-    return interpolated;
 }
 
 void RendererVulkan::LoadShaderPreset() {
@@ -1730,7 +1727,7 @@ void RendererVulkan::LoadShaderPreset() {
     }
 }
 
-bool RendererVulkan::RunShaderPresets(const Frame& frame, const Layout::FramebufferLayout& layout,
+void RendererVulkan::RunShaderPresets(Frame& frame, const Layout::FramebufferLayout& layout,
                                       bool midpoint) {
     // (The presets' passes are render passes of their own)
     renderpass_cache.EndRendering();
@@ -1745,10 +1742,10 @@ bool RendererVulkan::RunShaderPresets(const Frame& frame, const Layout::Framebuf
         update_queue.AddImageSampler(images, 0, index, screen_infos[index].image_view,
                                      present_samplers[1]);
     }
-    const auto run = [&](u32 preset_screen, u32 screen_id, const Common::Rectangle<u32>& place) -> bool {
+    const auto run = [&](u32 preset_screen, u32 screen_id, const Common::Rectangle<u32>& place) {
         ScreenInfo& info = screen_infos[screen_id];
         if (!info.image || info.image_width == 0 || info.image_height == 0) {
-            return false;
+            return;
         }
         // The screen's own pixels, upright: the image's width lies along the shown screen's
         // height where the console's image lies on its side (see DrawSingleScreen)
@@ -1761,7 +1758,7 @@ bool RendererVulkan::RunShaderPresets(const Frame& frame, const Layout::Framebuf
         const u32 source_width = portrait ? along_width : along_height;
         const u32 source_height = portrait ? along_height : along_width;
         if (source_width == 0 || source_height == 0) {
-            return false;
+            return;
         }
         const ShaderPresetRunner::Target target =
             preset_runner->Source(preset_screen, source_width, source_height);
@@ -1806,9 +1803,15 @@ bool RendererVulkan::RunShaderPresets(const Frame& frame, const Layout::Framebuf
         // Then the preset, at the size the screen is shown at
         const u32 width = static_cast<u32>(std::lround(place.GetWidth() * scale));
         const u32 height = static_cast<u32>(std::lround(place.GetHeight() * scale));
-        const vk::ImageView view = preset_runner->Run(preset_screen, width, height, midpoint);
+        bool* midpoint_completed = nullptr;
+        if (midpoint && preset_screen == 0) {
+            frame.interpolation_stats = system.perf_stats.get();
+            midpoint_completed = &frame.interpolated;
+        }
+        const vk::ImageView view = preset_runner->Run(preset_screen, width, height,
+                                                     midpoint_completed);
         if (!view) {
-            return false;
+            return;
         }
         info.image_view = view;
         info.image_width = width;
@@ -1816,15 +1819,13 @@ bool RendererVulkan::RunShaderPresets(const Frame& frame, const Layout::Framebuf
         info.texcoords = {0.f, 0.f, 1.f, 1.f};
         info.image = vk::Image{};
         info.upright = true;
-        return true;
     };
-    const bool top_processed =
-        layout.top_screen_enabled &&
+    if (layout.top_screen_enabled) {
         run(0, static_cast<u32>(Settings::values.mono_render_option.GetValue()), layout.top_screen);
+    }
     if (layout.bottom_screen_enabled && !mm3d_interpolation) {
         run(1, 2, layout.bottom_screen);
     }
-    return top_processed;
 }
 
 void RendererVulkan::DrawCursor(const Layout::FramebufferLayout& layout) {

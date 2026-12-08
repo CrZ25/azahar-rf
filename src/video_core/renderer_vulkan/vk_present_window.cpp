@@ -8,6 +8,7 @@
 #include "common/thread.h"
 #include "common/trace_markers.h"
 #include "core/frontend/emu_window.h"
+#include "core/perf_stats.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_platform.h"
 #include "video_core/renderer_vulkan/vk_present_window.h"
@@ -598,6 +599,8 @@ void PresentWindow::Present(Frame* frame, u64 vblank) {
             shown = frame->bound;
             if (shown) {
                 shown->game_frame = frame->game_frame;
+                shown->interpolated = frame->interpolated;
+                shown->interpolation_stats = frame->interpolation_stats;
                 shown->submitted = frame->submitted;
                 shown->present_id = frame->present_id;
                 shown->desired_time = frame->desired_time;
@@ -864,8 +867,11 @@ void PresentWindow::Show(Frame* frame) {
         // On a queue of its own that holds up nobody (see CopyToSwapchain).
         const bool own_queue = instance.HasSeparatePresentQueue();
         std::scoped_lock queue_lock{own_queue ? scheduler.present_mutex : scheduler.submit_mutex};
-        swapchain.Present(frame->image_index, frame->render_ready, frame->present_id,
-                          frame->desired_time);
+        const bool presented = swapchain.Present(frame->image_index, frame->render_ready,
+                                                 frame->present_id, frame->desired_time);
+        if (presented && frame->interpolated && frame->interpolation_stats) {
+            frame->interpolation_stats->PresentInterpolatedFrame();
+        }
     }
     if (frame->present_id != 0) {
         std::scoped_lock surface_lock{recreate_surface_mutex};
@@ -1080,13 +1086,17 @@ void PresentWindow::CopyToSwapchain(Frame* frame) {
         if (is_main_window) {
             pacer.NoteQueued(frame->present_id, std::chrono::steady_clock::now());
         }
+        bool presented;
         if (own_queue) {
             submit_lock.unlock();
             // Another window may be presenting on that queue
             std::scoped_lock present_lock{scheduler.present_mutex};
-            swapchain.Present(frame->present_id, frame->desired_time);
+            presented = swapchain.Present(frame->present_id, frame->desired_time);
         } else {
-            swapchain.Present(frame->present_id, frame->desired_time);
+            presented = swapchain.Present(frame->present_id, frame->desired_time);
+        }
+        if (presented && frame->interpolated && frame->interpolation_stats) {
+            frame->interpolation_stats->PresentInterpolatedFrame();
         }
     }
 

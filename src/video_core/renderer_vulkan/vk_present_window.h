@@ -19,6 +19,10 @@ namespace Frontend {
 class EmuWindow;
 }
 
+namespace Core {
+class PerfStats;
+}
+
 namespace Vulkan {
 
 class Instance;
@@ -40,6 +44,8 @@ struct Frame {
     vk::CommandBuffer cmdbuf;
     /// Game frame the image belongs to and when the emulation thread handed it over
     u32 game_frame{};
+    Core::PerfStats* interpolation_stats{};
+    bool interpolated{};
     std::chrono::steady_clock::time_point submitted{};
     /// Identifies the image in what the display reports, zero for none
     u32 present_id{};

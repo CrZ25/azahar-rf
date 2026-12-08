@@ -205,12 +205,13 @@ std::optional<u32> Swapchain::Acquire(vk::Semaphore semaphore,
     }
 }
 
-void Swapchain::Present(u32 present_id, u64 desired_time) {
-    Present(image_index, present_ready[image_index], present_id, desired_time);
+bool Swapchain::Present(u32 present_id, u64 desired_time) {
+    const bool presented = Present(image_index, present_ready[image_index], present_id, desired_time);
     frame_index = (frame_index + 1) % image_count;
+    return presented;
 }
 
-void Swapchain::Present(u32 image, vk::Semaphore ready, u32 present_id, u64 desired_time) {
+bool Swapchain::Present(u32 image, vk::Semaphore ready, u32 present_id, u64 desired_time) {
     // Have the display record when it shows the image, and show it at the time asked for
     const vk::PresentTimeGOOGLE present_time = {
         .presentID = present_id,
@@ -234,17 +235,17 @@ void Swapchain::Present(u32 image, vk::Semaphore ready, u32 present_id, u64 desi
     MICROPROFILE_SCOPE(Vulkan_Present);
     CITRA_TRACE_SCOPE("vkQueuePresentKHR");
     try {
-        [[maybe_unused]] vk::Result result = instance.GetPresentQueue().presentKHR(present_info);
+        const vk::Result result = instance.GetPresentQueue().presentKHR(present_info);
+        return result == vk::Result::eSuccess || result == vk::Result::eSuboptimalKHR;
     } catch (vk::OutOfDateKHRError&) {
         needs_recreation = true;
-        return;
     } catch (vk::SurfaceLostKHRError&) {
         needs_recreation = true;
-        return;
     } catch (const vk::SystemError& err) {
         LOG_CRITICAL(Render_Vulkan, "Swapchain presentation failed {}", err.what());
         UNREACHABLE();
     }
+    return false;
 }
 
 std::span<const vk::PastPresentationTimingGOOGLE> Swapchain::TakePresentTimings() {

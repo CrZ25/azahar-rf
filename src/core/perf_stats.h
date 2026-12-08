@@ -55,7 +55,7 @@ public:
         double system_fps;
         /// Game FPS (GSP frame submissions) in Hz
         double game_fps;
-        /// Midpoint frames submitted by the emulator's interpolation preset, in Hz
+        /// Midpoint frames successfully handed to Vulkan presentation, in Hz
         double interpolated_fps = 0;
         /// Walltime in seconds, between guest vblank events
         double time_vblank_interval;
@@ -89,7 +89,7 @@ public:
     void BeginSystemFrame();
     void EndSystemFrame();
     void EndGameFrame();
-    void QueueInterpolatedFrame();
+    void PresentInterpolatedFrame();
 
     Results GetAndResetStats(std::chrono::microseconds current_system_time_us);
 

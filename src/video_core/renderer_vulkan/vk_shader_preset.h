@@ -53,7 +53,7 @@ public:
     /// Records running the preset of a screen over its source into an image of width x height,
     /// which is in the general layout once that has run. Returns its view, or a null one where
     /// the preset cannot run. To be called outside a render pass, after the source is drawn.
-    vk::ImageView Run(u32 screen, u32 width, u32 height, bool midpoint);
+    vk::ImageView Run(u32 screen, u32 width, u32 height, bool* midpoint_completed);
 
     /// Counts a frame, for the presets that change with time
     void ResetHistory() noexcept { clear_history = true; }

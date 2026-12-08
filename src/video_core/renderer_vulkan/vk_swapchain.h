@@ -37,7 +37,7 @@ public:
     std::optional<u32> Acquire(vk::Semaphore semaphore, std::chrono::nanoseconds timeout);
 
     /// Presents that image once `ready` is signalled, otherwise as the function below
-    void Present(u32 image, vk::Semaphore ready, u32 present_id, u64 desired_time);
+    bool Present(u32 image, vk::Semaphore ready, u32 present_id, u64 desired_time);
 
     /// Whether it was made for another output resolution than the settings ask for by now
     bool IsOutputOutdated() const;
@@ -60,7 +60,7 @@ public:
     /// the display, where it can tell, when the image reached it: see TakePresentTimings. A
     /// desired_time other than zero is the time the image should be displayed at (steady clock,
     /// nanoseconds), instead of as soon as possible.
-    void Present(u32 present_id = 0, u64 desired_time = 0);
+    bool Present(u32 present_id = 0, u64 desired_time = 0);
 
     /// Returns when the display showed images presented with an id, for those it has not
     /// reported yet. Valid until the next call.

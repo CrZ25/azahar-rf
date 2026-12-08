@@ -181,7 +181,8 @@ ShaderPresetRunner::Target ShaderPresetRunner::Source(u32 screen, u32 width, u32
     return Target{source_pass, source.framebuffer};
 }
 
-vk::ImageView ShaderPresetRunner::Run(u32 screen, u32 width, u32 height, bool midpoint) {
+vk::ImageView ShaderPresetRunner::Run(u32 screen, u32 width, u32 height,
+                                     bool* midpoint_completed) {
     if (!active || screen >= chains.size() || !chains[screen] || !sources[screen].image ||
         width == 0 || height == 0) {
         return {};
@@ -196,8 +197,8 @@ vk::ImageView ShaderPresetRunner::Run(u32 screen, u32 width, u32 height, bool mi
     options.clear_history = clear_history;
     clear_history = false;
     options.frame_direction = 1;
-    options.total_subframes = midpoint ? 2u : 1u;
-    options.current_subframe = midpoint ? 2u : 1u;
+    options.total_subframes = midpoint_completed ? 2u : 1u;
+    options.current_subframe = midpoint_completed ? 2u : 1u;
     options.frames_per_second = 60.0f;
     options.frametime_delta = 17;
 
@@ -216,7 +217,7 @@ vk::ImageView ShaderPresetRunner::Run(u32 screen, u32 width, u32 height, bool mi
     // (The handle is kept as a plain pointer, librashader's own type is one too)
     auto* const chain = reinterpret_cast<libra_vk_filter_chain_t*>(&chains[screen]);
     scheduler.Record([api = &library->api, chain, input, target, frame = frame_count,
-                      options](vk::CommandBuffer cmdbuf) {
+                      options, midpoint_completed](vk::CommandBuffer cmdbuf) {
         const vk::ImageSubresourceRange range{vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1};
         const vk::ImageMemoryBarrier before{
             .srcAccessMask = vk::AccessFlagBits::eShaderRead,
@@ -233,6 +234,9 @@ vk::ImageView ShaderPresetRunner::Run(u32 screen, u32 width, u32 height, bool mi
                                before);
         const libra_error_t error = api->vk_filter_chain_frame(chain, cmdbuf, frame, input, target,
                                                                nullptr, nullptr, &options);
+        if (midpoint_completed) {
+            *midpoint_completed = !error;
+        }
         if (error) {
             static bool told = false;
             if (!told) {

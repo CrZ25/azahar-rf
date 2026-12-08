@@ -164,7 +164,7 @@ void PerfStats::EndGameFrame() {
     PerfStats::game_frames_updated = true;
 }
 
-void PerfStats::QueueInterpolatedFrame() {
+void PerfStats::PresentInterpolatedFrame() {
     std::scoped_lock lock{object_mutex};
     ++interpolated_frames;
 }

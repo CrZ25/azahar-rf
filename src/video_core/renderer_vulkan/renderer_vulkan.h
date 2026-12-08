@@ -174,7 +174,7 @@ private:
     void RenderToWindow(PresentWindow& window, const Layout::FramebufferLayout& layout,
                         bool flipped);
 
-    bool DrawScreens(Frame* frame, const Layout::FramebufferLayout& layout, bool flipped,
+    void DrawScreens(Frame* frame, const Layout::FramebufferLayout& layout, bool flipped,
                      bool temporal = true);
     void DrawBottomScreen(const Layout::FramebufferLayout& layout,
                           const Common::Rectangle<u32>& bottom_screen);
@@ -208,8 +208,7 @@ private:
     void LoadShaderPreset();
     /// Runs the shader preset over the screens the layout shows, into images of the size they
     /// are drawn at, and puts those in the screens' place (restored after drawing)
-    bool RunShaderPresets(const Frame& frame, const Layout::FramebufferLayout& layout,
-                          bool midpoint);
+    void RunShaderPresets(Frame& frame, const Layout::FramebufferLayout& layout, bool midpoint);
 
     void LoadFBToScreenInfo(const Pica::FramebufferConfig& framebuffer, ScreenInfo& screen_info,
                             bool right_eye);
