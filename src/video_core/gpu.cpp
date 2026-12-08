@@ -1347,7 +1347,7 @@ void GPU::SetBufferSwap(u32 screen_id, const Service::GSP::FrameBufferInfo& info
     if (impl->debug_context) {
         impl->debug_context->OnEvent(Pica::DebugContext::Event::BufferSwapped, nullptr);
     }
-    impl->renderer->NotifyScreenChanged();
+    impl->renderer->NotifyScreenChanged(screen_id == 0);
 
     if (screen_id == 0) {
         MicroProfileFlip();

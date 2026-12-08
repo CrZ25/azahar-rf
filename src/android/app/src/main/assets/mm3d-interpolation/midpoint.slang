@@ -4,6 +4,7 @@ layout(set = 0, binding = 0, std140) uniform UBO {
     mat4 MVP;
     vec4 OriginalSize;
     uint FrameCount;
+    uint CurrentSubFrame;
 } global;
 
 #pragma stage vertex
@@ -23,13 +24,19 @@ layout(set = 0, binding = 2) uniform sampler2D OriginalHistory1;
 layout(set = 0, binding = 3) uniform sampler2D Source;
 void main() {
     vec3 current = texture(Original, vTexCoord).rgb;
+    if (global.CurrentSubFrame != 2u || global.FrameCount < 2u) {
+        FragColor = vec4(current, 1.0);
+        return;
+    }
     vec3 flow = texture(Source, vTexCoord).rgb;
     vec2 px = 1.0/(global.OriginalSize.x >= global.OriginalSize.y ?
                   vec2(400.0,240.0) : vec2(240.0,400.0));
     vec2 halfMotion = (flow.xy-0.5)*15.0*px;
     vec2 a = vTexCoord-halfMotion, b = vTexCoord+halfMotion;
-    if (global.FrameCount < 2u || flow.z < 0.2 ||
-        any(lessThan(min(a,b), vec2(0.0))) || any(greaterThan(max(a,b), vec2(1.0)))) {
+    // Keep the native image at the borders, including the filter footprint.
+    vec2 edge = max(px, 0.5 / global.OriginalSize.xy);
+    if (flow.z < 0.2 || any(lessThanEqual(min(a,b), edge)) ||
+        any(greaterThanEqual(max(a,b), 1.0-edge))) {
         FragColor = vec4(current, 1.0);
         return;
     }

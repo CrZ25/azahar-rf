@@ -55,6 +55,8 @@ public:
         double system_fps;
         /// Game FPS (GSP frame submissions) in Hz
         double game_fps;
+        /// Midpoint frames submitted by the emulator's interpolation preset, in Hz
+        double interpolated_fps = 0;
         /// Walltime in seconds, between guest vblank events
         double time_vblank_interval;
         // Walltime in seconds of the vblank interval spent in SVC processing, excluding GPU and IPC
@@ -87,6 +89,7 @@ public:
     void BeginSystemFrame();
     void EndSystemFrame();
     void EndGameFrame();
+    void QueueInterpolatedFrame();
 
     Results GetAndResetStats(std::chrono::microseconds current_system_time_us);
 
@@ -152,6 +155,7 @@ private:
     u32 system_frames = 0;
     /// Cumulative number of game frames (GSP frame submissions) since last reset
     u32 game_frames = 0;
+    u32 interpolated_frames = 0;
     /// Number of game frames since the emulation started, without resets.
     u64 total_game_frames = 0;
     /// Cumulative number of transmitted artic base traffic

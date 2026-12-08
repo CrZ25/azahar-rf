@@ -174,7 +174,7 @@ private:
     void RenderToWindow(PresentWindow& window, const Layout::FramebufferLayout& layout,
                         bool flipped);
 
-    void DrawScreens(Frame* frame, const Layout::FramebufferLayout& layout, bool flipped,
+    bool DrawScreens(Frame* frame, const Layout::FramebufferLayout& layout, bool flipped,
                      bool temporal = true);
     void DrawBottomScreen(const Layout::FramebufferLayout& layout,
                           const Common::Rectangle<u32>& bottom_screen);
@@ -208,7 +208,8 @@ private:
     void LoadShaderPreset();
     /// Runs the shader preset over the screens the layout shows, into images of the size they
     /// are drawn at, and puts those in the screens' place (restored after drawing)
-    void RunShaderPresets(const Frame& frame, const Layout::FramebufferLayout& layout);
+    bool RunShaderPresets(const Frame& frame, const Layout::FramebufferLayout& layout,
+                          bool midpoint);
 
     void LoadFBToScreenInfo(const Pica::FramebufferConfig& framebuffer, ScreenInfo& screen_info,
                             bool right_eye);
@@ -261,6 +262,9 @@ private:
     /// RetroArch shader presets
     std::unique_ptr<ShaderPresetRunner> preset_runner;
     bool mm3d_interpolation{};
+    bool interpolate_this_vblank{};
+    u32 previous_top_frame_revision{};
+    u32 repeated_top_vblanks{};
     MM3D::GpuHeadroom interpolation_headroom;
 
     std::array<ScreenInfo, 3> screen_infos{};

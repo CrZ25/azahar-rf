@@ -164,6 +164,11 @@ void PerfStats::EndGameFrame() {
     PerfStats::game_frames_updated = true;
 }
 
+void PerfStats::QueueInterpolatedFrame() {
+    std::scoped_lock lock{object_mutex};
+    ++interpolated_frames;
+}
+
 double PerfStats::GetMeanFrametime() const {
     std::scoped_lock lock{object_mutex};
 
@@ -197,6 +202,7 @@ PerfStats::Results PerfStats::GetAndResetStats(microseconds current_system_time_
 
     last_stats.system_fps = static_cast<double>(system_frames) / interval;
     last_stats.game_fps = static_cast<double>(game_frames) / interval;
+    last_stats.interpolated_fps = static_cast<double>(interpolated_frames) / interval;
     last_stats.time_vblank_interval =
         system_frames ? (duration_cast<DoubleSecs>(accumulated_frametime).count() /
                          static_cast<double>(system_frames))
@@ -246,6 +252,7 @@ PerfStats::Results PerfStats::GetAndResetStats(microseconds current_system_time_
     accumulated_gpu_time_in_timed_svc = Clock::duration::zero();
     accumulated_swap_time = Clock::duration::zero();
     game_frames = 0;
+    interpolated_frames = 0;
     artic_transmitted = 0;
     prev_artic_event.raw &= artic_events.raw;
 

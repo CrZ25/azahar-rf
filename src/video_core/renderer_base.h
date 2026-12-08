@@ -135,8 +135,11 @@ public:
 
     /// Something that shows on a screen changed: a buffer swap, a write into a buffer on
     /// display, a display register.
-    void NotifyScreenChanged() {
+    void NotifyScreenChanged(bool top_frame = false) {
         screen_revision++;
+        if (top_frame) {
+            top_frame_revision.fetch_add(1, std::memory_order_relaxed);
+        }
     }
 
     /// Returns true if a screenshot is being processed
@@ -169,6 +172,11 @@ protected:
     /// Whether the image composed at this VBlank can differ from the one composed last. To be
     /// called once per VBlank.
     bool ShouldPresentImage();
+
+    /// Revision of the top-screen buffer actually handed to the renderer.
+    u32 TopFrameRevision() const {
+        return top_frame_revision.load(std::memory_order_relaxed);
+    }
 
 public:
     /// Whether the model of the console's GPU time is left to make the game miss VBlanks
@@ -237,6 +245,7 @@ private:
     bool raise_unproven = false;
     u32 raise_patience = 0;
 
+    std::atomic<u32> top_frame_revision{0};
     u32 screen_revision = 1;    /// Counts the changes NotifyScreenChanged was told about
     u32 presented_revision = 0; /// Its value at the last VBlank
     u32 unchanged_vblanks = 0;  /// VBlanks since the last change

@@ -1644,6 +1644,7 @@ class EmulationFragment :
             val timeGpu = 6
             val timeSwap = 7
             val timeRem = 8
+            val interpolationFps = 9
             perfStatsUpdater = Runnable {
                 val sb = StringBuilder()
                 val perfStats = NativeLibrary.getPerfStats()
@@ -1651,6 +1652,10 @@ class EmulationFragment :
                 if (perfStats[fps] > 0) {
                     if (activeSettings.get(BooleanSetting.PERF_OVERLAY_SHOW_FPS)) {
                         sb.append(String.format("FPS:\u00A0%d", (perfStats[fps] + 0.5).toInt()))
+                        val interpolated = (perfStats[interpolationFps] + 0.5).toInt()
+                        if (interpolated > 0) {
+                            sb.append(" + ").append(interpolated).append("IP")
+                        }
                     }
 
                     if (activeSettings.get(BooleanSetting.PERF_OVERLAY_SHOW_FRAMETIME)) {

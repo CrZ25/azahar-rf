@@ -181,7 +181,7 @@ ShaderPresetRunner::Target ShaderPresetRunner::Source(u32 screen, u32 width, u32
     return Target{source_pass, source.framebuffer};
 }
 
-vk::ImageView ShaderPresetRunner::Run(u32 screen, u32 width, u32 height) {
+vk::ImageView ShaderPresetRunner::Run(u32 screen, u32 width, u32 height, bool midpoint) {
     if (!active || screen >= chains.size() || !chains[screen] || !sources[screen].image ||
         width == 0 || height == 0) {
         return {};
@@ -196,8 +196,8 @@ vk::ImageView ShaderPresetRunner::Run(u32 screen, u32 width, u32 height) {
     options.clear_history = clear_history;
     clear_history = false;
     options.frame_direction = 1;
-    options.total_subframes = 1;
-    options.current_subframe = 1;
+    options.total_subframes = midpoint ? 2u : 1u;
+    options.current_subframe = midpoint ? 2u : 1u;
     options.frames_per_second = 60.0f;
     options.frametime_delta = 17;
 
